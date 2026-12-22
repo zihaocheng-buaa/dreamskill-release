@@ -1,0 +1,15 @@
+--- a/cross-level.sh
++++ b/cross-level.sh
+@@ -1,10 +1,9 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+ cd "$(dirname "$0")/../.."
+-if [[ -f workspace/eval-sdk/env.sh ]]; then source workspace/eval-sdk/env.sh; fi
++source workspace/eval-sdk/env.sh
+ driver=analysis/cross_level
+-test -f workspace/source/e8e89590a1e1/dreamskill_eval/trajectory.py || { echo "Restore e8e89590a1e1 first. See analysis/README.md." >&2; exit 1; }
+-export PYTHONPATH="$PWD/workspace/source/e8e89590a1e1:$PWD/$driver:$PWD"
++export PYTHONPATH="$PWD/workspace/l123-paired30-h20-20261220-1450-pQSBfZ/frozen/src:$PWD/$driver:$PWD"
+ python=(uv run --offline --locked --no-sync --no-env-file "$PWD/workspace/eval-sdk/.venv/bin/python" -B)
+ case "${1:-}" in
+   prepare) "${python[@]}" "$driver/study.py" ;;

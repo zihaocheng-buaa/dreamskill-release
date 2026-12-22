@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dreamskill"
+version = "0.1.0"
+description = "Offline learning from traceable conversation data"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "anyio>=4.16,<5",
+    "httpx[socks]>=0.28,<1",
+    "json-repair>=0.64.9,<1",
+    "jsonschema>=4.26,<5",
+    "openai>=2,<3",
+    "pydantic>=2.12,<3",
+    "pydantic-ai-slim[openai]==2.31.1",
+    "python-frontmatter>=1.1,<2",
+    "PyYAML>=6.0.3,<7",
+    "tqdm>=4.70,<5",
+]
+
+[project.scripts]
+dreamskill = "dreamskill.cli:main"
+
+[project.optional-dependencies]
+l3 = [
+    "addict>=2.4.0,<3",
+    "deepdiff>=8.4.2,<9",
+    "docstring-parser>=0.16,<1",
+    "email-validator>=2.2,<3",
+    "holidays>=0.60,<1",
+    "loguru>=0.7.3,<1",
+    "python-dotenv>=1.0.1,<2",
+    "thefuzz>=0.22,<1",
+    "toml>=0.10.2,<1",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.4,<10", "dreamskill[l3]"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dreamskill", "src/dreamskill_eval", "src/eval", "src/viewer"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"

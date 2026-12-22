@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DreamSkill Lab · 数据集与交互框架</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/workbench.css">
+</head>
+<body>
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">DS</span>
+        <div class="brand-text">
+          <span class="brand-name">DreamSkill Lab</span>
+          <span class="brand-sub">数据集与双盲交互框架</span>
+        </div>
+      </div>
+      <nav class="mode-switch" role="tablist" aria-label="主视图切换">
+        <button type="button" id="tab-dataset" class="mode-btn is-active" role="tab" aria-selected="true" data-mode="dataset">数据集</button>
+        <button type="button" id="tab-replay" class="mode-btn" role="tab" aria-selected="false" data-mode="replay">交互框架</button>
+      </nav>
+    </div>
+
+    <div class="topbar-center" id="source-bar">
+      <div class="source-control" id="dataset-picker-group">
+        <label class="sr-only" for="dataset-preset-select">选择数据集</label>
+        <select id="dataset-preset-select" class="select-ctrl" title="快速切换预设数据集"></select>
+        <button type="button" id="btn-browse-dataset" class="btn-secondary" title="浏览服务器目录或输入自定义路径">切换路径…</button>
+      </div>
+      <div class="source-control is-hidden" id="run-picker-group">
+        <label class="sr-only" for="run-preset-select">选择评测运行</label>
+        <select id="run-preset-select" class="select-ctrl" title="快速切换评测运行目录"></select>
+        <button type="button" id="btn-browse-run" class="btn-secondary" title="选择服务器上的评测运行目录">切换运行…</button>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" id="btn-shortcuts" class="btn-ghost" title="快捷键说明">快捷键</button>
+      <button type="button" id="btn-theme" class="btn-ghost" title="切换浅色 / 深色主题" aria-label="切换主题">深色</button>
+    </div>
+  </header>
+
+  <div id="global-banner" class="banner is-hidden" role="status" aria-live="polite"></div>
+
+  <main class="app-main" id="app-main">
+    <section id="view-dataset" class="view-panel" aria-label="静态数据集查看器"></section>
+    <section id="view-replay" class="view-panel is-hidden" aria-label="交互框架"></section>
+  </main>
+
+  <dialog id="path-dialog" class="modal" aria-labelledby="path-dialog-title">
+    <form method="dialog" class="modal-shell" id="path-dialog-form">
+      <div class="modal-head">
+        <div>
+          <h2 id="path-dialog-title" class="modal-title">选择服务器目录</h2>
+          <p id="path-dialog-sub" class="modal-sub">仅允许访问已登记的受控根目录</p>
+        </div>
+        <button type="button" id="btn-close-dialog" class="btn-ghost" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="path-input-row">
+          <input type="text" id="custom-path-input" class="text-input mono" placeholder="输入绝对或相对路径，例如 workspace/l2-verify3-20261202/dataset" autocomplete="off">
+          <button type="button" id="btn-load-custom-path" class="btn-primary">加载路径</button>
+        </div>
+        <div id="level-disambig" class="disambig-box is-hidden">
+          <p class="disambig-text">该数据集未声明 <code>level</code>，且同时满足多个层级契约，请指定解析层级：</p>
+          <div class="disambig-actions">
+            <button type="button" class="btn-primary" data-pick-level="1">按 Level 1 打开</button>
+            <button type="button" class="btn-primary" data-pick-level="2">按 Level 2 打开</button>
+          </div>
+        </div>
+        <div id="dialog-error" class="inline-error is-hidden"></div>
+        <div class="fs-toolbar">
+          <button type="button" id="btn-fs-up" class="btn-secondary">↑ 上级目录</button>
+          <div id="fs-roots" class="fs-roots"></div>
+        </div>
+        <div id="fs-current-path" class="fs-current mono"></div>
+        <div id="fs-entries" class="fs-list" role="list"></div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="shortcuts-dialog" class="modal modal-sm" aria-labelledby="shortcuts-title">
+    <div class="modal-shell">
+      <div class="modal-head">
+        <h2 id="shortcuts-title" class="modal-title">键盘快捷键</h2>
+        <button type="button" id="btn-close-shortcuts" class="btn-ghost" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <table class="kv-table">
+          <tbody>
+            <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>切换到上一场 / 下一场 Session</td></tr>
+            <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>交互框架：上一步 / 下一步事件</td></tr>
+            <tr><td><kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd></td><td>交互框架：上一轮 / 下一轮对话</td></tr>
+            <tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td>跳到本场开头 / 末尾</td></tr>
+            <tr><td><kbd>g</kbd> <kbd>d</kbd> / <kbd>g</kbd> <kbd>r</kbd></td><td>切换「数据集」/「交互框架」视图</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

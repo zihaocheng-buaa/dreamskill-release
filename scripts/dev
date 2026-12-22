@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+exec env -u ALL_PROXY -u all_proxy uv run --locked --env-file .env "$@"

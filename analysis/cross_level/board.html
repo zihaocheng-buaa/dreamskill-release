@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mixed-Level · DreamSkill</title>
+<style>
+:root{--ink:var(--foreground,#1c2b35);--dim:var(--muted-foreground,#586a77);--line:var(--border,#dce3ea);--teal:var(--success,#087a68);--blue:var(--chart-2,#486dc3);--red:var(--destructive,#bb4430);--wash:var(--secondary,#f3f7fa)}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:13px/1.5 var(--font-sans,-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif);font-variant-numeric:tabular-nums}
+main{max-width:1100px;margin:auto}html.local main{width:94%;padding:30px 0}h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:-.6px}h2{font-size:15px;font-weight:650}
+header,.between{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:7px}header{margin:0 0 15px}small,.hint{font-size:12px;color:var(--dim)}.ok{color:var(--teal)}.bad{color:var(--red)}
+#beat::before{content:"";display:inline-block;width:7px;height:7px;background:currentColor;margin:0 6px 1px 0;border-radius:50%}
+#cards{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}article{background:var(--wash);border-radius:var(--radius,10px);padding:12px 14px}article b{font-size:23px;letter-spacing:-.5px;display:block;margin:3px 0}article b small{font-size:15px;font-weight:500;letter-spacing:0}
+.between{margin-top:19px;margin-bottom:7px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}th,td{padding:7px 7px;border-bottom:1px solid var(--line)}th{color:var(--dim);font-weight:500;font-size:12px}td:first-child,th:first-child{text-align:left;padding-left:1px}td:last-child,th:last-child{padding-right:1px}tbody tr:hover{background:var(--wash)}.pair:nth-child(odd) td{border-bottom-style:dashed}.tag{margin-left:8px;font-size:11px;background:var(--wash);padding:2px 5px;border-radius:4px;color:var(--dim)}
+progress{appearance:none;display:block;margin-top:3px;border:0;width:100%;min-width:72px;height:4px;border-radius:5px;overflow:hidden;background:var(--line)}progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--teal)}progress.exam::-webkit-progress-value{background:var(--blue)}
+.progress{width:19%}#summary{margin-top:10px}.hint{line-height:1.7}.mono{font-family:var(--font-mono,monospace);font-size:12px}
+#tabs{display:inline-flex;padding:3px;background:var(--wash);border-radius:8px}button{border:0;color:var(--dim);font:inherit;font-size:12px;padding:4px 10px;border-radius:5px;background:transparent;cursor:pointer}button[aria-selected=true]{background:var(--card,white);color:var(--ink);box-shadow:0 1px 3px #0001}#grades{margin-bottom:8px}.local-only{display:none}.local .local-only{display:block}
+@media(max-width:610px){#cards{grid-template-columns:repeat(2,1fr)}article{padding:9px 12px}th,td{padding:6px 5px}.progress{min-width:77px}.tag{margin-left:3px}}
+</style>
+</head>
+<body><main>
+<header><div><h1 class="local-only">Mixed-Level <span class="hint"> / DreamSkill</span></h1><span id="state"></span> <span class="hint"> · DeepSeek V4.1 Flash · PA 与模拟用户关闭思考 · Judge High</span></div><div id="beat" class="hint"></div></header>
+<div id="cards"></div>
+<div class="between"><h2>学习与终测</h2><span class="hint" id="parallel"></span></div>
+<div class="scroll"><table><thead><tr><th>方法 / 组</th><th>状态</th><th class="progress">学习场次</th><th class="progress">终测场次</th><th>进行中¹</th><th>费用估算</th><th>最近计量</th></tr></thead><tbody id="jobs"></tbody></table></div>
+<p class="hint" id="summary"></p>
+<div class="between"><h2>终测成绩</h2><div id="tabs"><button>单独学习</button><button>混合学习</button><button>差值</button></div></div>
+<div class="scroll"><table id="grades"><thead><tr><th>FSR / Turns</th><th>L1</th><th>L2</th><th>L3</th><th>Overall</th></tr></thead><tbody id="score"></tbody></table></div>
+<p id="note" class="hint"></p>
+<p class="hint">¹ 各轨迹完成学习并冻结后，组内全部终测并发执行。最近计量为北京时间，费用按请求发起时段及已知用量估算。</p>
+</main>
+<script>
+const local=location.protocol==='file:', el=id=>document.getElementById(id);
+if(local) document.documentElement.classList.add('local');
+const names={waiting:'等待启动',queued:'排队',running:'运行中',completed:'已完成',failed:'失败',cancelled:'已取消',incomplete:'未完成',interrupted:'已中断'};
+const bad=s=>['interrupted','failed','cancelled','incomplete'].includes(s);
+const num=n=>Number(n||0).toLocaleString('en-US'), money=n=>'¥'+Number(n||0).toFixed(2);
+let data,tab=0;
+function showScores(){
+  document.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-selected',i===tab));
+  const f=(n,suffix)=>n===''?'—':(tab===2&&+n>0?'+':'')+n+suffix;
+  el('score').innerHTML=data.scores.filter(r=>r.setting===['Independent','Mixed','Mixed - Independent'][tab]).map(r=>
+    '<tr><td>'+r.method+'</td>'+['L1','L2','L3','Overall'].map(k=>'<td>'+f(r[k+' FSR'],tab===2?' pp':'%')+' <small>/ '+f(r[k+' Turns'],'')+'</small></td>').join('')+'</tr>').join('');
+  el('note').textContent=['单独学习复用主实验的 30 条历史轨迹，费用不计入本次实验。','混合学习成绩在同一方法的 A、B 组都完成后显示。','混合学习减去单独学习。FSR 为百分点，Turns 为惩罚轮数。'][tab];
+}
+document.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{tab=i;showScores()});
+function heartbeat(){
+  const stale=local && Date.now()-Date.parse(data.time)>20000;
+  el('beat').className=stale?'bad':'hint';
+  el('beat').textContent=(local?(stale?'看板更新延迟 · ':'每 5 秒更新 · '):'快照 · ')+data.time.slice(5,19).replace('T',' ');
+}
+function refreshBoard(d){
+  data=d;
+  const t=d.totals,j=d.jobs,sum=k=>j.reduce((s,r)=>s+r[k],0),done=j.filter(r=>r.status==='completed').length;
+  const status=el('state');
+  status.textContent=names[d.status];status.className=bad(d.status)?'bad':'ok';
+  const card=(label,value,detail)=>'<article><small>'+label+'</small><b>'+value+'</b><small>'+detail+'</small></article>';
+  const ratio=(n,m)=>num(n)+' <small>/ '+num(m)+'</small>';
+  const failed=j.filter(r=>bad(r.status)||r.failed).length;
+  el('cards').innerHTML=card('已完成轨迹',ratio(done,j.length),failed?'<span class="bad">'+failed+' 条异常</span>':'5 种方法 × 2 组')+
+    card('已完成学习',ratio(sum('learned'),sum('learning')),'组内按顺序学习')+
+    card('已完成终测',ratio(sum('tested'),sum('terminal')),sum('active')+' 场进行中 · '+sum('failed')+' 场失败')+
+    card('累计费用估算',money(t.yuan),num(t.requests)+' 次请求 · 当前'+(d.peak?'峰价':'谷价'));
+  el('parallel').textContent='每条轨迹最多 '+Math.max(...j.map(r=>r.terminal))+' 场并发';
+  const bar=(v,n,cls='')=>'<td>'+v+' / '+n+'<progress class="'+cls+'" max="'+n+'" value="'+v+'"></progress></td>';
+  el('jobs').innerHTML=j.map(r=>{
+    const mode=r.status==='running'?(r.active?'终测中':r.learned<r.learning?'学习中':r.tested?'汇总中':'冻结中'):names[r.status];
+    const label=r.failed?r.failed+' 场失败':mode;
+    return '<tr class="pair"><td>'+r.method+'<span class="tag">'+r.group+'</span></td><td class="'+(bad(r.status)||r.failed?'bad':r.status==='waiting'?'hint':'ok')+'">'+label+'</td>'+bar(r.learned,r.learning)+bar(r.tested,r.terminal,'exam')+'<td>'+r.active+'</td><td>'+money(r.yuan)+'</td><td class="mono">'+(r.last?r.last.slice(11,19):'—')+'</td></tr>';
+  }).join('');
+  el('summary').innerHTML=num(t.tokens)+' tokens　重试 '+num(t.retries)+'　请求报错 '+num(t.errors)+'　<span class="'+(t.unknown||t.missing?'bad':'')+'">结果未知 '+num(t.unknown)+'　缺少计量 '+num(t.missing)+'</span>'+(t.no_cache_info?'　缓存未知按未命中估算 '+num(t.no_cache_info)+' 次':'');
+  heartbeat();showScores();
+}
+refreshBoard(__SNAPSHOT__);
+if(local) setInterval(()=>{
+  heartbeat();
+  const s=document.createElement('script');s.src='live.js?t='+Date.now();s.onload=s.onerror=()=>s.remove();document.head.appendChild(s)
+},5000);
+</script></body></html>

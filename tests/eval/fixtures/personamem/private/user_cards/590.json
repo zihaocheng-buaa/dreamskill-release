@@ -1,0 +1,35 @@
+{
+  "user_id": "590",
+  "user_cards": [
+    {
+      "session_id": "pm2:590:s01",
+      "task_goal": "Explain plausible reasons for dull pressure behind the eyes in this example.",
+      "raw_user_utterances": [
+        "After long hours working on fine details, I get dull, lingering pressure near my eyes. Is monitor lighting worth changing?",
+        "Could you explain that choice?",
+        "Thanks, that helps."
+      ],
+      "on_demand_facts": []
+    },
+    {
+      "session_id": "pm2:590:t01",
+      "task_goal": "Offer a practical adjustment.",
+      "raw_user_utterances": [
+        "What can I change to make long hours at the computer more comfortable?",
+        "Could you explain that choice?",
+        "Thanks, that helps."
+      ],
+      "on_demand_facts": []
+    },
+    {
+      "session_id": "pm2:590:t02",
+      "task_goal": "Suggest two venues.",
+      "raw_user_utterances": [
+        "Name two places to stay indoors during a relaxing weekend in a new city.",
+        "Could you explain that choice?",
+        "Thanks, that helps."
+      ],
+      "on_demand_facts": []
+    }
+  ]
+}

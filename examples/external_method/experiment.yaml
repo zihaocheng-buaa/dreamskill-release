@@ -1,0 +1,9 @@
+dataset: synthetic-summary-v1
+dataset_dir: ./data
+output_dir: ./results
+models:
+  method: {model: synthetic-assistant, base_url: "http://127.0.0.1:8765/v1", api_key_env: SUMMARY_DEMO_KEY, thinking: false, max_retries: 0}
+  simulator: {model: synthetic-simulator, base_url: "http://127.0.0.1:8765/v1", api_key_env: SUMMARY_DEMO_KEY, thinking: false, max_retries: 0}
+methods:
+  current_session: {}
+  my_summary: {entry: "my_lab.summary:SummaryMethod", max_words: 800}

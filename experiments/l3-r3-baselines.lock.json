@@ -1,0 +1,167 @@
+{
+  "dataset": "DreamSkill-150-r3",
+  "sha256sums_sha256": "3ebedb97cd4d686a1b28eb628a94b0a53124903b3b2cc4f22d4273e374f6b580",
+  "levels": {
+    "L3": {
+      "people": 50,
+      "learning": 1540,
+      "terminal": 344,
+      "personal": 1067,
+      "active": 563
+    }
+  },
+  "release_sha256": "bac0775d154f8cfb79886eb14601ff52abe512b563c63a85514f6844a0d2b10f",
+  "code_commit": "c736cef4d4a0c03e5519e77995f1090c818d3357",
+  "python": "3.12.12",
+  "uv": "uv 0.9.5 (d5f39331a 2025-10-21)",
+  "sources": {
+    "dreamskill_eval": "7ca16ed5685322c3e02579710a3d0d5323a2e74d24dfa71103e2e4288d624b24",
+    "eval": "a364cfc5843157d80bb99c3aa4718ee9567d24f11d4003871288bc6b83c5b4e4",
+    "dreamskill": "d08592374b69df8be314e70faaa5d1d9fc2713b3baa6904278f2be4e852d2a9e"
+  },
+  "method_modules": {
+    "current_session": "fbad6014a11ba0d81c94f150a173f7a981f6da5f9625b06857ec606ca3a154f2",
+    "full_history": "2a9a8dc42d3ce6ecb939858d24fb4939487a17711eef987d8dd00704b5ac0c22",
+    "naive_rag": "3bc00465ad01972f3cf6e2506fe5730e96c5f3734e0fe7a42f70f7d0e550cde2",
+    "agentic_rag": "046c77d236928976517dda218f4a720dfe5d8a2b7c6c744f0715fe97a0fdfa17",
+    "a_mem": "46d99097abc97d8f61f4f4a9146f096959dc2f85b6ba0b85d9c21f55a2d0b01c",
+    "mem0": "f07134c798475a63faafeddef5db7517a29beb6c88df4126decd73e8de34b0ed",
+    "autoskill": "1702e1cea72987bad9b188095a141687e16e4848082d79c3add716748484424d",
+    "skillopt_sleep": "06d9e711365e25d3df8027d0ee797d27ef34d157e0adc46046e5ed3d591d6041",
+    "skillnet_dsh": "6cae8dfda26b930f6f79f866b255c1716689b978fe6ce9af948057c251c2c4e5"
+  },
+  "upstreams": {
+    "AUTOSKILL_REPO": "94c47ca488d4ba4117d20272e66d49b9877e68cf",
+    "SKILLNET_DSH_REPO": "33b50e5ad4c3345600b437b67b13f3a2ff340f21",
+    "SKILLOPT_REPO": "af8f9efbde6e9d0b6dddb79e6e1241f950ed706f",
+    "AGENTDOJO_REPO": "089ed468cf3ed0322acc66b0211f26d9d90dbf60",
+    "VITABENCH_REPO": "742e240855bf8686a0842360749d5ea970ea3987"
+  },
+  "repository_files_sha256": {
+    "uv.lock": "7c67495855986a51653b9188d1c3840777bfdec5d64b876f6251349bd8a9cea6",
+    "pyproject.toml": "86343363f126d3f98dffd088ff3152ad29232affb928e41ce851d55bd17f21ae",
+    ".python-version": "7b55f8e67b5623c4bef3fa691288da9437d79d3aba156de48d481db32ac7d16d",
+    "experiments/env/requirements.txt": "c2df93a987c0bd262e408cf917029e8c74d7e3f5a893523dcaad6a880a7c95bc",
+    "experiments/env/sdk.in": "70b8ecc93096365f0addbdcd9afb97c5c870bd0904cd967d3cb4fe24ddc1d191",
+    "src/eval/prompts.py": "77aa8649fd08de4a007931bef344b2e00e5ffc3c5a49ed1d5d61b2bf6557e8c0",
+    "src/dreamskill_eval/prompts.py": "5d4291426b13b0842701378e4cfdb7c08ca2c4ee6ff2948db7a117c929428304",
+    "experiments/l3-r3-baselines.yaml": "6947f22bf41b0dbcc325aeaabba586472154411e14d5891fb0792caba032470f"
+  },
+  "models": {
+    "method": {
+      "model": "deepseek-v4.1-flash-tencent",
+      "expected_response_model": "deepseek-v4.1-flash-1017",
+      "thinking": false,
+      "temperature": 1,
+      "max_completion_tokens": 12000,
+      "timeout_seconds": 915,
+      "max_retries": 3,
+      "trust_env": false
+    },
+    "simulator": {
+      "model": "deepseek-v4.1-flash-tencent",
+      "expected_response_model": "deepseek-v4.1-flash-1017",
+      "thinking": false,
+      "temperature": 1,
+      "max_completion_tokens": 12000,
+      "timeout_seconds": 915,
+      "max_retries": 3,
+      "trust_env": false
+    },
+    "rubric_check": {
+      "model": "deepseek-v4.1-flash-tencent",
+      "expected_response_model": "deepseek-v4.1-flash-1017",
+      "reasoning_effort": "high",
+      "temperature": 1,
+      "max_completion_tokens": 65536,
+      "timeout_seconds": 915,
+      "max_retries": 3,
+      "trust_env": false
+    }
+  },
+  "methods": {
+    "current_session": {
+      "version": "1",
+      "settings": {}
+    },
+    "full_history": {
+      "version": "3",
+      "settings": {
+        "max_history_tokens": 32768,
+        "max_history_chars": null
+      }
+    },
+    "naive_rag": {
+      "version": "2",
+      "settings": {
+        "top_k": 5
+      }
+    },
+    "agentic_rag": {
+      "version": "2",
+      "settings": {
+        "top_k": 5,
+        "max_searches": 5
+      }
+    },
+    "a_mem": {
+      "version": "3+f9a173dec325d84fcc97e7828775c7b241c33466",
+      "settings": {
+        "retrieve_k": 10,
+        "expand_links": true,
+        "refresh_index": false,
+        "evo_threshold": 100,
+        "on_invalid_evolution": "store_unevolved",
+        "model_dir_env": "DREAMSKILL_MINILM_DIR"
+      }
+    },
+    "mem0": {
+      "version": "mem0ai-1.0.0-non-graph-4",
+      "settings": {
+        "retrieve_k": 10,
+        "model_dir_env": "DREAMSKILL_MINILM_DIR"
+      }
+    },
+    "autoskill": {
+      "version": "autoskill-0.1.0@94c47ca488d4ba4117d20272e66d49b9877e68cf",
+      "settings": {
+        "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+        "embedding_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+        "ingest_window": 6,
+        "extract_turn_limit": 1,
+        "top_k": 1,
+        "min_score": 0.4,
+        "bm25_weight": 0.1,
+        "max_context_chars": 6000
+      }
+    },
+    "skillopt_sleep": {
+      "version": "sleep-0.2.0+af8f9ef.2",
+      "settings": {
+        "max_tasks": 40,
+        "edit_budget": 4
+      }
+    },
+    "skillnet_dsh": {
+      "version": "1.0.0+skillnet-ai.0.1.5.adapter.2",
+      "settings": {
+        "source": "trajectory",
+        "on_invalid_metadata": "skip"
+      }
+    }
+  },
+  "plan": {
+    "trajectories": 450,
+    "learning": 13860,
+    "terminal": 3096,
+    "interactions": 16956
+  },
+  "history_tokenizer": {
+    "model": "deepseek-v4.1-flash-1017",
+    "sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+    "tokenizers": "0.23.3"
+  },
+  "zip_sha256": "8a18b254b6f3f5bc464905ab803f36185a1cb9275e035733ee461b9f4ef6f14a",
+  "selected_cases_input_sha256": "6ae70f6e77b28bfd69c1686661f254e64667cc01b8a2350d02f75e6f741b9c56",
+  "all_cases_input_sha256": "2a36d19c9d3b3fcae23df609e77e847b4d39ef82704dbaa74eff1a8f19c264f0"
+}

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DreamSkill · First-turn satisfaction 与 Turns</title>
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{font:13px/1.5 var(--font-sans,system-ui);margin:0;color:var(--foreground,CanvasText)}
+main{max-width:860px;margin:auto}
+small{font-size:12px;color:var(--muted-foreground,#808087)}
+figure{margin:0;position:relative;cursor:crosshair}
+img{display:block;width:100%;height:auto;border-radius:var(--radius,7px)}
+footer{padding-top:9px;font-size:12px;line-height:1.55}
+header,#key{display:flex;justify-content:space-between;align-items:center}
+header{padding-bottom:8px}
+#key{margin-bottom:6px}
+#score{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-variant-numeric:tabular-nums}
+#score div{display:flex;gap:0;flex-direction:column}
+#score b{font-size:16px}
+#score span{white-space:nowrap;font-weight:550}
+#score i{width:7px;height:7px;margin-right:5px;display:inline-block;border-radius:100%}
+#score small{font-size:11px}
+#score b small{margin-left:6px;font-weight:400}
+@media(max-width:530px){#score{grid-template-columns:repeat(2,1fr)}header small{display:none}#key small{font-size:11px}}
+</style>
+</head><body><main>
+<header><strong>各方法在每个检查点的全部已完成样本</strong><small>点击任一子图，可同时查看两项指标</small></header>
+<figure tabindex="0" aria-label="第一轮的六个学习进度点。方向键可切换数据点。">
+<img id="plot" alt="第一轮学习中的 First-turn satisfaction（左）和 Turns（右），灰色虚线表示 Current Session">
+</figure>
+<footer>
+<div id="key"><strong id="stage"></strong><small id="judge"></small></div>
+<div id="score"></div>
+</footer></main>
+<script>
+const source=__SOURCE__;
+const $=id=>document.getElementById(id);
+let idx=-1;
+function show(i) {
+  if (idx===i) return;
+  idx=i;
+  const stage=source.points[i];
+  $('stage').textContent=stage.tag;
+  $('judge').textContent='Turns 评审模型 · '+stage.judge;
+  $('score').innerHTML=stage.values.map(r=>'<div><span><i style="background:'+r.color+'"></i>'+r.name+'</span><b title="First-turn satisfaction · '+r.num+'/'+r.den+'">'+r.value.toFixed(2)+'%<small>↑</small></b><b title="'+r.penalized+'/'+r.sessions+'">'+r.turns.toFixed(2)+'<small>Turns ↓</small></b><small>'+r.users+' 人 · '+r.sessions+' 场终测</small></div>').join('');
+}
+const figure=document.querySelector('figure');
+function point(e) {
+  const box=$('plot').getBoundingClientRect(),x=(e.clientX-box.left)/box.width;
+  const gap=source.points.map(p=>Math.min(...p.x.map(px=>Math.abs(px-x))));
+  show(gap.indexOf(Math.min(...gap)));
+}
+figure.onpointermove=point;
+figure.onclick=point;
+figure.onkeydown=e=>{
+  if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();show(Math.max(0,Math.min(source.points.length-1,idx+(e.key==='ArrowLeft'?-1:1))))}
+};
+$('plot').src='data:image/svg+xml;base64,'+source.image;
+show(source.points.length-1);
+</script></body></html>

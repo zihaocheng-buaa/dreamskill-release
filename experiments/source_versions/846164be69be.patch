@@ -1,0 +1,2514 @@
+diff --git base/dreamskill/contracts/decision.py 846164be69be/dreamskill/contracts/decision.py
+index b93caf0..1678aef 100644
+--- base/dreamskill/contracts/decision.py
++++ 846164be69be/dreamskill/contracts/decision.py
+@@ -196,14 +196,6 @@ class DecisionOutput(Contract):
+         return self
+ 
+ 
+-class Addition(Decision):
+-    operation: Literal["create", "skip"]
+-
+-
+-class AdditionsOnly(DecisionOutput):
+-    decisions: Annotated[list[Addition], Field(min_length=1)]
+-
+-
+ def skills_by_name(library: LibraryState) -> dict[str, SkillVersion]:
+     skills = {}
+     for skill in library.skills:
+diff --git base/dreamskill/contracts/runs.py 846164be69be/dreamskill/contracts/runs.py
+index 7316e3f..111093c 100644
+--- base/dreamskill/contracts/runs.py
++++ 846164be69be/dreamskill/contracts/runs.py
+@@ -13,7 +13,6 @@ from dreamskill.contracts.decision import RecognizedRequirement
+ from dreamskill.contracts.evolution import EvolutionRound
+ from dreamskill.contracts.library import RankedSkill, StorageID
+ from dreamskill.contracts.types import (
+-    Ablation,
+     ArchivedDecisionRecord,
+     DecisionRecord,
+     ResidualAuditRecord,
+@@ -62,7 +61,6 @@ def check_publication_state(
+ class EffectiveRunConfig(Contract):
+     """Effective non-secret role configurations and verification schedule captured for one run."""
+ 
+-    ablation: Ablation | None = Field(default=None, exclude_if=lambda value: value is None)
+     roles: dict[RoleName, RoleConfig] = {}
+     decision_mode: DecisionMode | None = None
+     verification: VerificationConfig | None = None
+diff --git base/dreamskill/contracts/types.py 846164be69be/dreamskill/contracts/types.py
+index 8cf59c4..095cb10 100644
+--- base/dreamskill/contracts/types.py
++++ 846164be69be/dreamskill/contracts/types.py
+@@ -31,23 +31,6 @@ def check_ranked_skills(skills: list[RankedSkill], *, label: str) -> None:
+         raise ValueError(f"ranks in {label} must be sequential starting at 1")
+ 
+ 
+-class Ablation(Contract):
+-    """Explicit study arm. Retrieval settings must be fixed before a paired Test."""
+-
+-    variant: Literal["full", "direct", "memory", "bm25", "create_only", "one_shot"]
+-    top_k: int | None = Field(default=None, strict=True, ge=1, le=30)
+-    min_score: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+-
+-    @model_validator(mode="after")
+-    def check_retrieval(self) -> Self:
+-        if self.variant == "bm25":
+-            if self.top_k is None or self.min_score is None:
+-                raise ValueError("paired BM25 requires a prespecified top_k and min_score")
+-        elif self.top_k is not None or self.min_score is not None:
+-            raise ValueError("retrieval overrides apply only to BM25")
+-        return self
+-
+-
+ class TokenUsage(Contract):
+     """Exact HTTP attempt and token accounting with explicit 4-state coverage status."""
+ 
+@@ -435,7 +418,6 @@ __all__ = [
+     "CandidateDraft",
+     "CriterionResult",
+     "DecisionRecord",
+-    "Ablation",
+     "DecisionSet",
+     "DeferredRequirement",
+     "DiagnosticFeedback",
+diff --git base/dreamskill/decision.py 846164be69be/dreamskill/decision.py
+index f1b0194..c1c4859 100644
+--- base/dreamskill/decision.py
++++ 846164be69be/dreamskill/decision.py
+@@ -10,7 +10,6 @@ import uuid
+ from dreamskill.config import JOINT_HISTORY_MODES, DataError, DecisionMode
+ from dreamskill.contracts.conversation import LearningBatch, TextConversation
+ from dreamskill.contracts.decision import (
+-    AdditionsOnly,
+     DecisionOutput,
+     PreferenceOutput,
+     RecognizedRequirement,
+@@ -24,11 +23,9 @@ from dreamskill.contracts.decision import (
+ )
+ from dreamskill.contracts.library import LibraryState, RankedSkill, SkillVersion
+ from dreamskill.contracts.runs import CallAttempt
+-from dreamskill.contracts.types import Ablation, DecisionRecord, DecisionSet
+-from dreamskill.direct import DirectOutput, DirectSet
++from dreamskill.contracts.types import DecisionRecord, DecisionSet
+ from dreamskill.episodes import recall_episodes, turn_digest
+ from dreamskill.presentation import format_material
+-from dreamskill.prompts.ablation import CREATE_ONLY, DIRECT_GENERATION
+ from dreamskill.prompts.decision import (
+     DECISION_PROMPT, JOINT_HISTORY_COMPARE, JOINT_HISTORY_NOTES, ORGANIZATION_PROMPT, PREFERENCE_PROMPT, WORKFLOW_PROMPT,
+ )
+@@ -274,11 +271,9 @@ async def decide(
+     *,
+     call_id: str | None = None,
+     mode: DecisionMode = "joint",
+-    ablation: Ablation | None = None,
+     deadline: float | None = None,
+ ) -> DecisionSet:
+     """Decide for the whole batch, optionally recognizing preferences in a separate call."""
+-    variant = ablation.variant if ablation else None
+     resolved_call_id = call_id or f"call-decide-{uuid.uuid4().hex[:12]}"
+ 
+     if mode == "workflow":
+@@ -307,7 +302,7 @@ async def decide(
+         messages = build_decision_messages(organization, prompt=ORGANIZATION_PROMPT)
+         allowed_refs = {ref for item in observations.preferences for ref in item.evidence_refs}
+     else:
+-        prompt = {"create_only": CREATE_ONLY, "direct": DIRECT_GENERATION}.get(variant, DECISION_PROMPT)
++        prompt = DECISION_PROMPT
+         if episodes:
+             prompt += JOINT_HISTORY_NOTES
+             if mode == "joint_history_compare":
+@@ -351,26 +346,10 @@ async def decide(
+                     raise DataError(f"decision must cite an ID in the supplied preferences: {ref}")
+         validate_decisions(_restore_evidence(output, labels), batch, initial, episodes=episodes)
+ 
+-    if variant == "direct":
+-        updates = await model.structured(
+-            "learner", messages, DirectOutput,
+-            validate=lambda value: validate_output(value.as_decisions(initial)),
+-            call=CallSpec(call_id=resolved_call_id, kind="learn", stage="drafting", action="draft"),
+-            deadline=deadline,
+-        )
+-        result = decision_set(
+-            updates.as_decisions(initial), initial, resolved_call_id, recall_mode,
+-            inspected_skill_ids, retrieved_skills, batch, episodes=episodes,
+-        )
+-        return DirectSet(**result.model_dump(), drafts={
+-            decision.decision_id: update.draft
+-            for decision, update in zip(result.decisions, updates.updates, strict=True) if update.draft is not None
+-        })
+-
+     output = await model.structured(
+         "learner",
+         messages,
+-        AdditionsOnly if variant == "create_only" else DecisionOutput,
++        DecisionOutput,
+         validate=validate_output,
+         call=CallSpec(
+             call_id=resolved_call_id,
+diff --git base/dreamskill/direct.py base/dreamskill/direct.py
+deleted file mode 100644
+index 02f361d..0000000
+--- base/dreamskill/direct.py
++++ /dev/null
+@@ -1,43 +0,0 @@
+-"""Validate complete updates returned in one writing call. No extra planning call."""
+-
+-from typing import Annotated, Literal
+-
+-from pydantic import Field
+-
+-from dreamskill.config import DataError
+-from dreamskill.contracts.conversation import Contract, Identifier
+-from dreamskill.contracts.decision import Decision, DecisionOutput, skills_by_name
+-from dreamskill.contracts.library import LibraryState
+-from dreamskill.contracts.types import CandidateDraft, DecisionSet
+-from dreamskill.draft_text import validate_text
+-
+-
+-class DirectUpdate(Contract):
+-    operation: Literal["create", "edit", "skip"]
+-    name: Identifier | None
+-    reason: Identifier | None
+-    evidence_refs: list[Identifier]
+-    draft: CandidateDraft | None
+-
+-
+-class DirectOutput(Contract):
+-    updates: Annotated[list[DirectUpdate], Field(min_length=1)]
+-
+-    def as_decisions(self, library: LibraryState) -> DecisionOutput:
+-        """Derive the audit metadata from the finished entries without a planning prompt."""
+-        existing = skills_by_name(library)
+-        decisions = []
+-        for item in self.updates:
+-            if (item.operation == "skip") != (item.draft is None):
+-                raise DataError("only a skip must have a null draft")
+-            if item.draft is not None:
+-                validate_text(item.draft, existing.get(item.name))
+-            decisions.append(Decision(
+-                operation=item.operation, name=item.name, reason=item.reason, evidence_refs=item.evidence_refs,
+-                requirements=[item.reason] if item.draft and item.reason else [],
+-            ))
+-        return DecisionOutput(decisions=decisions)
+-
+-
+-class DirectSet(DecisionSet):
+-    drafts: dict[str, CandidateDraft]
+diff --git base/dreamskill/draft_text.py base/dreamskill/draft_text.py
+deleted file mode 100644
+index 2bad2ca..0000000
+--- base/dreamskill/draft_text.py
++++ /dev/null
+@@ -1,36 +0,0 @@
+-"""Text checks shared by staged and direct writers."""
+-
+-import re
+-
+-from dreamskill.config import DataError
+-from dreamskill.contracts.library import SkillVersion
+-from dreamskill.contracts.types import CandidateDraft
+-
+-
+-def validate_text(
+-    proposal: CandidateDraft, prior: SkillVersion | None, previous: SkillVersion | None = None,
+-) -> None:
+-    for label, skill in (("prior_skill", prior), ("previous_draft", previous)):
+-        if (
+-            skill is not None
+-            and proposal.description.strip() == skill.description.strip()
+-            and proposal.content.strip() == skill.content.strip()
+-        ):
+-            raise DataError(f"candidate skill fields are identical to {label}")
+-
+-    has_bullet: bool | None = None
+-    for line in proposal.content.strip().splitlines():
+-        if not line.strip():
+-            continue
+-        if re.match(r" {0,3}##[ \t]+\S", line):
+-            if has_bullet is False:
+-                raise DataError("each ## heading needs at least one - bullet")
+-            has_bullet = False
+-        elif has_bullet is None:
+-            raise DataError("content must begin with a ## heading and omit front matter")
+-        elif re.match(r" {0,3}-[ \t]+\S", line):
+-            has_bullet = True
+-        elif not has_bullet:
+-            raise DataError("start each section with a - bullet")
+-    if not has_bullet:
+-        raise DataError("each ## heading needs at least one - bullet")
+diff --git base/dreamskill/drafting.py 846164be69be/dreamskill/drafting.py
+index ec870dc..3c60a8a 100644
+--- base/dreamskill/drafting.py
++++ 846164be69be/dreamskill/drafting.py
+@@ -5,7 +5,7 @@ from __future__ import annotations
+ from collections.abc import Sequence
+ from difflib import unified_diff
+ import re
+-from typing import Annotated, Any, Literal, Self
++from typing import Annotated, Any, Self
+ import uuid
+ 
+ from pydantic import Field, model_validator
+@@ -17,9 +17,7 @@ from dreamskill.contracts.library import LibraryState, SkillHistoryEntry, SkillV
+ from dreamskill.contracts.runs import CallStage
+ from dreamskill.contracts.types import Candidate, CandidateDraft, DecisionRecord
+ from dreamskill.decision import session_payload
+-from dreamskill.draft_text import validate_text
+ from dreamskill.presentation import format_material
+-from dreamskill.prompts.ablation import MEMORY_GENERATION
+ from dreamskill.prompts.drafting import DRAFTING_PROMPT, WORKFLOW_DRAFTING_NOTES
+ from dreamskill.runtime import CallSpec, ChatMessage, ModelRuntime
+ from dreamskill.storage.library import render_skill
+@@ -70,8 +68,6 @@ class DraftInput(Contract):
+ 
+     decision: DecisionRecord
+     training_batch: LearningBatch
+-    representation: Literal["skill", "memory", "one_shot"] = "skill"
+-    observations: list[str] = []
+     target_skill_id: StorageID
+     prior_skill: SkillVersion | None = None
+     history: list[SkillHistoryEntry] = []
+@@ -115,18 +111,6 @@ class DraftInput(Contract):
+         return self
+ 
+ 
+-def prior_observations(library: LibraryState, target: str) -> list[str]:
+-    """Recover only surviving public excerpts cited in this entry's own history."""
+-    cited = {
+-        (item.run_id, ref)
+-        for item in library.snapshot.history.get(target, []) for ref in item.evidence_refs
+-    }
+-    return [
+-        turn.excerpt for episode in library.snapshot.episodes for turn in episode.turns
+-        if turn is not None and (episode.run_id, turn.evidence_ref) in cited and target in turn.skill_ids
+-    ]
+-
+-
+ def build_draft_payload(inputs: DraftInput, *, include_revision: bool = True) -> dict[str, Any]:
+     """Share the original evidence with internal optimization without exposing a draft or its diagnostics."""
+     decision = inputs.decision
+@@ -144,30 +128,16 @@ def build_draft_payload(inputs: DraftInput, *, include_revision: bool = True) ->
+         }
+     else:
+         payload = {
+-            "decision": decision.model_dump(
+-                mode="json",
+-                include=(
+-                    {"operation", "name", "evidence_refs"}
+-                    if inputs.representation == "memory" else set(Decision.model_fields)
+-                ),
+-            ),
+-            **session_payload(
+-                inputs.training_batch, evidence_refs=None if inputs.representation == "one_shot" else decision.evidence_refs,
+-            ),
++            "decision": decision.model_dump(mode="json", include=set(Decision.model_fields)),
++            **session_payload(inputs.training_batch, evidence_refs=decision.evidence_refs),
+         }
+         if inputs.episodes:
+             payload["episodes"] = inputs.episodes
+     if inputs.prior_skill is not None:
+-        prior = inputs.prior_skill.model_dump(mode="json", include={"name", "description", "content"})
+-        if inputs.representation == "memory":
+-            payload["current_record"] = prior
+-            if inputs.observations:
+-                payload["earlier_observations"] = [{"excerpt": text} for text in inputs.observations]
+-        else:
+-            payload["prior_skill"] = prior
+-            payload["history"] = [
+-                entry.model_dump(mode="json", include={"reason", "evidence_refs"}) for entry in inputs.history
+-            ]
++        payload["prior_skill"] = inputs.prior_skill.model_dump(mode="json", include={"name", "description", "content"})
++        payload["history"] = [
++            entry.model_dump(mode="json", include={"reason", "evidence_refs"}) for entry in inputs.history
++        ]
+     if include_revision and inputs.previous_draft is not None:
+         payload["previous_draft"] = inputs.previous_draft.skill.model_dump(
+             mode="json", include={"description", "content"},
+@@ -179,7 +149,30 @@ def build_draft_payload(inputs: DraftInput, *, include_revision: bool = True) ->
+ def validate_candidate_draft(proposal: CandidateDraft, inputs: DraftInput) -> None:
+     """Request a structured-output repair for unchanged drafts or malformed skill sections."""
+     previous = inputs.previous_draft.skill if inputs.previous_draft else None
+-    validate_text(proposal, inputs.prior_skill, previous)
++    for label, skill in (("prior_skill", inputs.prior_skill), ("previous_draft", previous)):
++        if (
++            skill is not None
++            and proposal.description.strip() == skill.description.strip()
++            and proposal.content.strip() == skill.content.strip()
++        ):
++            raise DataError(f"candidate skill fields are identical to {label}")
++
++    has_bullet: bool | None = None
++    for line in proposal.content.strip().splitlines():
++        if not line.strip():
++            continue
++        if re.match(r" {0,3}##[ \t]+\S", line):
++            if has_bullet is False:
++                raise DataError("each ## heading needs at least one - bullet")
++            has_bullet = False
++        elif has_bullet is None:
++            raise DataError("content must begin with a ## heading and omit front matter")
++        elif re.match(r" {0,3}-[ \t]+\S", line):
++            has_bullet = True
++        elif not has_bullet:
++            raise DataError("start each section with a - bullet")
++    if not has_bullet:
++        raise DataError("each ## heading needs at least one - bullet")
+ 
+ 
+ async def draft(
+@@ -196,9 +189,8 @@ async def draft(
+     inputs = inputs.model_copy(deep=True)
+     decision = inputs.decision
+     call_id = call_id or f"call-draft-{decision.decision_id[:48]}-r{inputs.round_number}-{uuid.uuid4().hex[:8]}"
+-    prompt = MEMORY_GENERATION if inputs.representation == "memory" else DRAFTING_PROMPT
+     messages = (
+-        ChatMessage(role="system", content=prompt + (WORKFLOW_DRAFTING_NOTES if decision.workflows else "")),
++        ChatMessage(role="system", content=DRAFTING_PROMPT + (WORKFLOW_DRAFTING_NOTES if decision.workflows else "")),
+         ChatMessage(role="user", content=format_material(build_draft_payload(inputs), batch=inputs.training_batch)),
+     )
+     proposal = await model.structured(
+@@ -218,12 +210,6 @@ async def draft(
+         deadline=deadline,
+     )
+ 
+-    return build_candidate(inputs, proposal, call_id)
+-
+-
+-def build_candidate(inputs: DraftInput, proposal: CandidateDraft, call_id: str) -> Candidate:
+-    """Record the exact draft, its provenance and the diff against the published parent."""
+-    decision = inputs.decision
+     assert decision.name is not None
+     skill = SkillVersion(
+         skill_id=inputs.target_skill_id,
+diff --git base/dreamskill/execution.py 846164be69be/dreamskill/execution.py
+index f2f4645..968bf72 100644
+--- base/dreamskill/execution.py
++++ 846164be69be/dreamskill/execution.py
+@@ -6,7 +6,6 @@ from collections.abc import Sequence
+ 
+ from dreamskill.contracts.conversation import InputMessage
+ from dreamskill.contracts.library import SkillVersion
+-from dreamskill.prompts.ablation import CONTEXT_APPLICATION
+ from dreamskill.prompts.execution import EXECUTION_PROMPT, SKILL_APPLICATION_PROMPT, tool_prompt
+ from dreamskill.runtime import CallSpec, ChatMessage, ModelRuntime
+ from dreamskill.runtime.types import ToolExecutor, ToolInput
+@@ -19,7 +18,6 @@ async def respond(
+     runtime: ModelRuntime,
+     *,
+     call: CallSpec,
+-    neutral_context: bool = False,
+     deadline: float | None = None,
+     tools: Sequence[ToolInput] | None = None,
+     tool_executor: ToolExecutor | None = None,
+@@ -29,8 +27,7 @@ async def respond(
+     system = tool_prompt(max_tool_calls) if tools else EXECUTION_PROMPT
+     chat_messages = [ChatMessage(role="system", content=system)]
+     if selected_skills:
+-        application = CONTEXT_APPLICATION if neutral_context else SKILL_APPLICATION_PROMPT
+-        chat_messages.append(ChatMessage(role="system", content=application))
++        chat_messages.append(ChatMessage(role="system", content=SKILL_APPLICATION_PROMPT))
+         chat_messages.extend(ChatMessage(role="system", content=render_skill(skill)) for skill in selected_skills)
+     chat_messages.extend(ChatMessage(role=message.role, content=message.content) for message in messages)
+     if tools:
+diff --git base/dreamskill/pipeline.py 846164be69be/dreamskill/pipeline.py
+index 4eb01a3..e0d2053 100644
+--- base/dreamskill/pipeline.py
++++ 846164be69be/dreamskill/pipeline.py
+@@ -9,12 +9,10 @@ from dreamskill.config import JOINT_HISTORY_MODES, AppConfig, DataError, collect
+ from dreamskill.contracts.conversation import build_learning_batch
+ from dreamskill.contracts.decision import DecisionOutput, WorkflowDecisionOutput
+ from dreamskill.contracts.errors import LearnErrorDetails, LearningCancelledError, LearningRunError
+-from dreamskill.contracts.evolution import EvolutionRound
+ from dreamskill.contracts.runs import EffectiveRunConfig, LearnRun
+-from dreamskill.contracts.types import Ablation, DecisionSet, RunFailure, WorkflowWithdrawal
++from dreamskill.contracts.types import DecisionSet, RunFailure, WorkflowWithdrawal
+ from dreamskill.decision import ConversationInput, build_decision_payload, decide, decision_set, workflow_decision_set
+-from dreamskill.direct import DirectSet
+-from dreamskill.drafting import DraftInput, assign_target_skill_ids, build_candidate, prior_observations
++from dreamskill.drafting import DraftInput, assign_target_skill_ids
+ from dreamskill.episodes import remember_episodes
+ from dreamskill.runtime import CallArchiveError, ModelCallError, ModelRuntime
+ from dreamskill.runtime.delivery import TransportFactory
+@@ -43,15 +41,10 @@ async def learn(
+     library_id: str = DEFAULT_LIBRARY_ID,
+     batch_id: str | None = None,
+     transport_factory: TransportFactory | None = None,
+-    ablation: Ablation | None = None,
+ ) -> LearnRun:
+     """Learn and publish at most once. An optional per-call transport supplies its own credentials."""
+     if not isinstance(config, AppConfig):
+         raise DataError("config must be a validated AppConfig")
+-    if ablation and (config.decision_mode != "joint_history" or config.verification.enabled):
+-        raise DataError("ablations require joint_history and disabled internal optimization")
+-    if ablation and ablation.variant == "bm25":
+-        raise DataError("BM25 must use a frozen Full library")
+     library_id = storage_id(library_id)
+     batch = build_learning_batch(conversations, batch_id=batch_id)
+     joint_history = config.decision_mode in JOINT_HISTORY_MODES
+@@ -76,7 +69,6 @@ async def learn(
+         status="running", published=False, started_at=timestamp(),
+         effective_config=EffectiveRunConfig(
+             roles={"learner": learner}, verification=config.verification, decision_mode=config.decision_mode,
+-            ablation=ablation,
+         ),
+     )
+     runtime = ModelRuntime(config, archive=archive, transport_factory=transport_factory)
+@@ -91,19 +83,16 @@ async def learn(
+             writer = locked.enter_context(learning_writer(config.libraries_dir, library_id, auto_init_personal=True))
+             initial = writer.initial
+             initial_id = initial.snapshot.snapshot_id
+-            call_id = "write" if ablation and ablation.variant == "direct" else "decide"
+             record = record.model_copy(update=dict(
+                 stage="decision", initial_snapshot_id=initial_id, final_snapshot_id=initial_id,
+-                decision_call_id=None if config.decision_mode == "split" else call_id,
++                decision_call_id=None if config.decision_mode == "split" else "decide",
+             ))
+             writing_archive = True
+             archive.write_run(record)
+             writing_archive = False
+ 
+             async with runtime:
+-                result = await decide(
+-                    batch, initial, runtime, call_id=call_id, mode=config.decision_mode, ablation=ablation,
+-                )
++                result = await decide(batch, initial, runtime, call_id="decide", mode=config.decision_mode)
+                 record = _record_decision(record, result)
+                 audit = await audit_withdrawals(batch, initial, result.decisions, runtime)
+                 record = record.model_copy(update={"residual_audit": audit.record})
+@@ -121,24 +110,11 @@ async def learn(
+                         continue
+                     target = targets[key]
+                     inputs[key] = DraftInput(
+-                        representation=(
+-                            ablation.variant if ablation and ablation.variant in {"memory", "one_shot"} else "skill"
+-                        ),
+-                        observations=(
+-                            prior_observations(initial, target) if ablation and ablation.variant == "memory" else []
+-                        ),
+                         decision=decision, training_batch=batch, target_skill_id=target,
+                         prior_skill=initial_skills.get(target), history=initial.snapshot.history.get(target, []),
+                         episodes={ref: text for ref, text in result.episodes.items() if ref in decision.context_refs},
+                     )
+-                    linked_cleanup = any(source != key for source in audit.sources.get(key, []))
+-                    if isinstance(result, DirectSet) and key in result.drafts and not linked_cleanup:
+-                        first_drafts[key] = EvolutionRound(
+-                            round_number=1, draft_call_id=result.call_id,
+-                            candidate=build_candidate(inputs[key], result.drafts[key], result.call_id),
+-                        )
+-                    else:
+-                        first_drafts[key] = await draft_round(inputs[key], runtime)
++                    first_drafts[key] = await draft_round(inputs[key], runtime)
+ 
+                 if config.verification.enabled:
+                     record = record.model_copy(update={"stage": "verification"})
+diff --git base/dreamskill/prompts/ablation.py base/dreamskill/prompts/ablation.py
+deleted file mode 100644
+index b07ca3c..0000000
+--- base/dreamskill/prompts/ablation.py
++++ /dev/null
+@@ -1,131 +0,0 @@
+-"""Alternative learning policies and a shared personal-context instruction for paired comparisons."""
+-
+-MEMORY_GENERATION = """\
+-# Task
+-Write one complete, current record of what is known about this user for
+-the named topic. A later assistant will use the record in a new situation.
+-
+-# Instruction
+-1. Read the cited public exchanges in context. Record relevant facts about
+-   the user and what they requested, corrected, or accepted. Keep who did
+-   what, the circumstances and the extent of the user's endorsement clear.
+-2. Write short statements about the user. Combine repeated observations
+-   without enlarging their scope. Keep the distinguishing details needed
+-   to interpret each choice. Preserve a general rule whenever the user
+-   stated one, including its strength, trigger, order, limits and exceptions.
+-3. For an edit, reconcile the new evidence with the current record and
+-   any earlier observations. Replace or remove only what the user changed
+-   or withdrew. Preserve independent facts and still-valid conditions.
+-   Return the complete updated record.
+-
+-# Output Schema
+-Return a JSON object with exactly two string fields.
+-- description: a short neutral description of the subject and situations
+-  covered, suitable for retrieval.
+-- content: Markdown with ## topic headings and one or more - bullets per
+-  heading. Write in the third person. Omit front matter and the record name.
+-
+-# Important Notes
+-A local correction stays local. Repetition alone does not turn examples into a
+-standing rule. Leave inference about future action to the answering assistant.
+-Do not invent defaults, procedures, extra steps, or preferences. Headings and
+-descriptions must not encode inferred instructions.
+-Use prior records for continuity. Use the user's words and choices as evidence.
+-Exclude unendorsed assistant suggestions, identifiers and transcript dumps.
+-"""
+-
+-DIRECT_GENERATION = """\
+-# Task
+-Write the user's updated skill library directly from the public interactions.
+-Return only the entries that need changing, each as a complete skill.
+-
+-# Instruction
+-1. Read the requests and feedback in context, including replies, loaded
+-   skills and earlier interactions. Identify the work and what choices the
+-   user taught or accepted. Distinguish a reusable practice from an exception.
+-2. Group related steps under a broad activity. Integrate changes into an
+-   existing topic when possible, preserving unrelated instructions. Write
+-   independent topics separately. Remove explicitly withdrawn guidance.
+-3. Describe when to use each skill. Write concise executable steps in work
+-   order. Generalize only as far as the evidence supports. State conditions,
+-   exceptions and any order the user specified. Leave other choices open.
+-
+-# Output Schema
+-Return a JSON object with a nonempty updates array. Each item contains
+-operation ("create", "edit", or "skip"), name (exact existing or new activity),
+-reason (a brief account of the user's choice for history), evidence_refs
+-(distinct supporting user evidence IDs), and draft. The draft contains
+-description and content. Use Markdown ## headings and - bullets, without
+-front matter. For a named skip recording useful context set draft to null.
+-For no changes return {"updates":[{"operation":"skip","name":null,
+-"reason":null,"evidence_refs":[],"draft":null}]}.
+-
+-# Important Notes
+-Return each topic once. Cite current user evidence for every change. Include
+-the request and the acceptance for an accepted choice. Keep unendorsed
+-assistant details out. Return full replacements for edited topics.
+-"""
+-
+-CREATE_ONLY = """\
+-# Task
+-Learn additional personal skills from the user's interactions. Every
+-published skill is read-only. You may create new skills or skip.
+-
+-# Instruction
+-1. Read the user requests, corrections and accepted choices in context.
+-   Compare them with existing guidance and what the assistant actually did.
+-   Identify the reusable choice, its conditions and any exceptions.
+-2. Skip what the library already covers. For a new choice, including a
+-   supplement to a known activity, create a separate skill with a distinct
+-   descriptive name. Group compatible additions to the same activity.
+-3. Include only the new or changed guidance. If the user superseded a
+-   choice, identify the affected situation and the change explicitly.
+-   Leave implementation details open unless the user chose them.
+-
+-# Output Schema
+-Return a JSON object with a nonempty decisions array. Each item contains
+-operation ("create" or "skip"), name, requirements, reason and evidence_refs.
+-For a create, give the new activity name, concise instructions for the next
+-similar task, a factual reason and distinct supporting user evidence IDs.
+-For a skip with a useful new explanation, copy the existing name, give
+-an empty requirements array and cite the evidence for the explanation.
+-For no change return {"decisions":[{"operation":"skip","name":null,
+-"requirements":[],"reason":null,"evidence_refs":[]}]}.
+-
+-# Important Notes
+-Cite the request and acceptance together for an accepted choice.
+-Do not copy the old skill into a new version. Never edit or retire a skill.
+-Preserve the user's scope. Exclude unendorsed assistant additions.
+-"""
+-
+-CONTEXT_APPLICATION = """\
+-Answer the latest request in context. Use the supplied personal information
+-to decide what fits this user. Apply all relevant parts together, even
+-without a reminder. A current instruction overrides only the part it
+-conflicts with. Ignore unrelated details.
+-
+-Return the requested result in the user's language and format. Keep record
+-names, checks and private details out of the reply unless the task calls for them.
+-"""
+-
+-CONTEXT_SELECTION = """\
+-# Task
+-Select personal records that could change the answer or action for the
+-latest request. Each catalog entry has an ID, name, description and headings.
+-
+-# Instruction
+-1. Read the request in context. Identify each outcome, including what to
+-   change or keep in a follow-up.
+-2. Use the descriptions and headings to find records relevant to those
+-   outcomes. The user need not repeat a preference or use matching words.
+-3. Select all contributing records. One relevant section can justify
+-   loading a record. The answering assistant will interpret the contents.
+-
+-# Output Schema
+-Return a JSON object with a single field "skill_ids" containing the
+-selected IDs, each copied exactly once. Return {"skill_ids":[]} if none apply.
+-
+-# Important Notes
+-Shared vocabulary alone is insufficient. Respect exclusions. Omit entries
+-that only apply to earlier work or are fully superseded by the current request.
+-"""
+diff --git base/dreamskill/selection.py 846164be69be/dreamskill/selection.py
+index a6c650c..7678a36 100644
+--- base/dreamskill/selection.py
++++ 846164be69be/dreamskill/selection.py
+@@ -9,9 +9,8 @@ from typing import Any
+ 
+ from dreamskill.contracts.library import LibraryState, RetrievalEvidence, SkillVersion
+ from dreamskill.contracts.conversation import InputMessage
+-from dreamskill.contracts.types import Ablation, SelectionReview, SkillSelection
++from dreamskill.contracts.types import SelectionReview, SkillSelection
+ from dreamskill.presentation import format_material
+-from dreamskill.prompts.ablation import CONTEXT_SELECTION
+ from dreamskill.prompts.selection import SELECTION_PROMPT
+ from dreamskill.retrieval import recall, recalled_skills
+ from dreamskill.runtime import CallSpec, ChatMessage, ModelCallError, ModelRuntime
+@@ -85,7 +84,6 @@ async def select(
+     runtime: ModelRuntime,
+     *,
+     call: CallSpec,
+-    ablation: Ablation | None = None,
+     deadline: float | None = None,
+ ) -> SkillSelection:
+     """Recall candidate skills (<=30 full, >30 BM25 Top-30), assess applicability, load in source order."""
+@@ -102,26 +100,11 @@ async def select(
+             error=None,
+         )
+ 
+-    if ablation and ablation.variant == "bm25":
+-        assert ablation.top_k is not None and ablation.min_score is not None
+-        ranked = sorted(evidence.candidates, key=lambda row: -row.score)
+-        selected = [
+-            row.skill_id for row in ranked[:ablation.top_k]
+-            if row.score > 0 and row.score >= ablation.min_score
+-        ]
+-        result = resolve_selection(
+-            SelectionReview(skill_ids=selected), candidates=candidates, catalog=catalog, retrieval=evidence,
+-        )
+-        return result.model_copy(update={"reason": "BM25 with a fixed score floor and limit."})
+-
+-    payload = selection_payload(messages, candidates)
+-    if ablation:
+-        payload["personal_records"] = payload.pop("skill_catalog")
+     chat_messages = (
+-        ChatMessage(role="system", content=CONTEXT_SELECTION if ablation else SELECTION_PROMPT),
++        ChatMessage(role="system", content=SELECTION_PROMPT),
+         ChatMessage(
+             role="user",
+-            content=format_material(payload),
++            content=format_material(selection_payload(messages, candidates)),
+         ),
+     )
+     try:
+diff --git base/dreamskill/storage/runs.py 846164be69be/dreamskill/storage/runs.py
+index 9282dcd..eeb90b2 100644
+--- base/dreamskill/storage/runs.py
++++ 846164be69be/dreamskill/storage/runs.py
+@@ -219,10 +219,7 @@ def _check_canonical_keys(raw: Any, model: Any, *, exclude: frozenset[str] = fro
+     if isinstance(model, BaseModel):
+         if not isinstance(raw, dict):
+             raise ValueError(f"{path or type(model).__name__} must be a JSON object")
+-        expected = [
+-            name for name, field in type(model).model_fields.items()
+-            if name not in exclude and not (field.exclude_if and field.exclude_if(getattr(model, name)))
+-        ]
++        expected = [name for name in type(model).model_fields if name not in exclude]
+         missing = [name for name in expected if name not in raw]
+         if missing:
+             raise ValueError(f"{path or type(model).__name__} missing required fields: {', '.join(missing)}")
+diff --git base/dreamskill/usage.py 846164be69be/dreamskill/usage.py
+index 9fa5847..f9f93d1 100644
+--- base/dreamskill/usage.py
++++ 846164be69be/dreamskill/usage.py
+@@ -20,7 +20,7 @@ from dreamskill.config import (
+ from dreamskill.contracts.errors import UseErrorDetails, UseRunError
+ from dreamskill.contracts.conversation import InputMessage, Message, SelectedSkill, ToolActivity
+ from dreamskill.contracts.runs import EffectiveRunConfig, UseRun
+-from dreamskill.contracts.types import Ablation, RunFailure, SkillSelection, TokenUsage, UseRequest
++from dreamskill.contracts.types import RunFailure, SkillSelection, TokenUsage, UseRequest
+ from dreamskill.execution import respond
+ from dreamskill.retrieval import recalled_skills
+ from dreamskill.runtime import CallArchiveError, CallSpec, ModelCallError, ModelRuntime
+@@ -105,7 +105,6 @@ async def use(
+     tool_executor: ToolExecutor | None = None,
+     max_tool_calls: int = 20,
+     transport_factory: TransportFactory | None = None,
+-    ablation: Ablation | None = None,
+ ) -> UseRun:
+     """Select skills from one library snapshot and answer without learning.
+ 
+@@ -129,7 +128,7 @@ async def use(
+         library = load_library(config.libraries_dir, resolved_library_id)
+ 
+     active_roles: dict[RoleName, RoleConfig] = {}
+-    if library.skills and not (ablation and ablation.variant == "bm25"):
++    if library.skills:
+         selector_cfg = config.resolve_role("skill_selector")
+         if transport_factory is None:
+             resolve_credential(selector_cfg)
+@@ -139,7 +138,7 @@ async def use(
+     secrets = ()
+     if transport_factory is None:
+         secrets = collect_secrets(active_roles.values(), api_key_envs=config.configured_api_key_envs())
+-    effective_config = EffectiveRunConfig(roles=active_roles, ablation=ablation)
++    effective_config = EffectiveRunConfig(roles=active_roles)
+     snapshot_id = library.snapshot.snapshot_id
+     run_id = f"use-{uuid.uuid4().hex}"
+     started_at = timestamp()
+@@ -213,7 +212,6 @@ async def use(
+                 input_messages,
+                 library,
+                 runtime,
+-                ablation=ablation,
+                 call=CallSpec(call_id="select", kind="use", stage="use", action="select"),
+             )
+             if selection.blocks_response:
+@@ -244,7 +242,6 @@ async def use(
+                             call_id=respond_call_id, kind="use", stage="use", action="respond"
+                         ),
+                         tools=tool_specs,
+-                        neutral_context=ablation is not None,
+                         tool_executor=tool_executor,
+                         max_tool_calls=max_tool_calls,
+                     )
+diff --git base/dreamskill_eval/checkpoint.py 846164be69be/dreamskill_eval/checkpoint.py
+index 27e09ec..c2c99cf 100644
+--- base/dreamskill_eval/checkpoint.py
++++ 846164be69be/dreamskill_eval/checkpoint.py
+@@ -4,12 +4,12 @@ from __future__ import annotations
+ 
+ from contextlib import contextmanager
+ from hashlib import sha256
++from pathlib import Path
+ from uuid import uuid4
+ 
+ from eval.dataset import loads_strict, read_json
+ from eval.recorder import write_json
+ 
+-from . import recovery
+ from .selection import TOOL_ENVS_DIR, _INPUTS
+ 
+ 
+@@ -41,8 +41,6 @@ def exclusive_run(root):
+ def resume_rows(root, manifest):
+     """Validate the original scope before replacing any manifest or journal."""
+     old = read_json(root / "run.json")
+-    if manifest.get("auto_recover") and not old.get("auto_recover"):
+-        raise ValueError("automatic recovery requires an original run with auto_recover enabled")
+     for field in ("format_version", "run_id", "first", "input_sha256", "versions", "effective_models", "plan"):
+         before, after = old.get(field), manifest[field]
+         if field == "plan":
+@@ -61,38 +59,11 @@ def resume_rows(root, manifest):
+                 raise ValueError("incomplete archive for completed trajectory")
+             row.update(previous)
+             continue
+-        if manifest.get("auto_recover") and not recovery.after_exit(root, previous, row):
+-            continue
+-        new_attempt(root, row, previous)
+-
+-
+-def new_attempt(root, row, previous):
+-    attempts = list(previous.get("attempts", []))
+-    if (root / previous["directory"]).is_dir():
+-        attempts.append({k: v for k, v in previous.items() if k != "attempts"})
+-    row["attempts"] = attempts
+-    row["directory"] = row["directory"].split("-")[0] + "-" + uuid4().hex
+-
+-
+-def paired_checkpoint(log):
+-    """Locate a completed Full run. Only the learning prefix may be imported."""
+-    source = log.row.get("learning_source")
+-    if not source:
+-        return None
+-    directory = log.root / source["directory"]
+-    if source.get("frozen_prefix"):
+-        data = read_json(directory / "frozen.json")
+-        expected = log.row["unexecuted"][:log.row["reused_learning"]]
+-    else:
+-        data = read_json(directory / "checkpoint.json")
+-        expected = log.row["unexecuted"]
+-    if (
+-        data["pending"] or data["completed"] != expected
+-        or data["workspace"] != source["workspace"]
+-        or data["version"] != data["frozen_version"] or data["version"] != source["version"]
+-    ):
+-        raise ValueError("inconsistent frozen learning source for paired Test")
+-    return directory, data
++        attempts = previous.pop("attempts", [])
++        if (root / previous["directory"]).is_dir():
++            attempts.append(previous)
++        row["attempts"] = attempts
++        row["directory"] += "-" + uuid4().hex
+ 
+ 
+ def previous_checkpoint(log):
+@@ -152,16 +123,13 @@ def restore_journals(log, directory, data):
+ 
+ def save_checkpoint(trajectory):
+     learner = trajectory.learner
+-    log = trajectory.log
+     if not (hasattr(learner, "checkpoint") and hasattr(learner, "restore")):
+-        if log.auto_recover:
+-            write_json(log.directory / "no-checkpoint.json", {"completed": log.row["completed"]})
+         return
++    log = trajectory.log
+     log.stage = "checkpoint"
+     write_json(log.directory / "checkpoint.json", {
+         "person_ref": trajectory.resources.person_ref, "version": trajectory.version,
+         "pending": trajectory.pending, "state": learner.checkpoint(),
+-        "environment": trajectory.env.run_dir.name,
+         "offsets": {name: (log.directory / f"{name}.jsonl").stat().st_size for name in _JOURNALS},
+         **{key: log.row[key] for key in ("completed", "initial_version", "frozen_version", "workspace")},
+     })
+diff --git base/dreamskill_eval/cli.py 846164be69be/dreamskill_eval/cli.py
+index fd571d2..3dbb4c9 100644
+--- base/dreamskill_eval/cli.py
++++ 846164be69be/dreamskill_eval/cli.py
+@@ -28,8 +28,6 @@ def add_commands(parser: argparse.ArgumentParser) -> None:
+         command.set_defaults(handler=_execute)
+     run.add_argument("--concurrency", type=int, help="Parallel trajectories (default from YAML or 1)")
+     run.add_argument("--resume", type=Path, help="Continue a previous compatible run directory")
+-    run.add_argument("--auto-recover", action="store_true",
+-                     help="Resume known transient failures and supervise the worker (up to three restarts)")
+     run.add_argument("--progress", choices=("auto", "bar", "json", "off"), default="auto",
+                      help="Show a session progress bar on terminals, JSON events in logs")
+     run.add_argument("--first", action="store_true", help="Run only the first trajectory after the full check")
+@@ -122,8 +120,6 @@ def _print_report(data: dict) -> None:
+               f'{row["status"]}  {row["directory"]}')
+         for error in row["errors"]:
+             print("  error", json.dumps(error, ensure_ascii=False))
+-        if row.get("recovery"):
+-            print("  recovery", json.dumps(row["recovery"], ensure_ascii=False))
+         for item in row["sessions"]:
+             if item["phase"] == "learning" and item["status"] == "completed" and item["outcome"] == "passed":
+                 continue
+@@ -143,11 +139,6 @@ async def _run(experiment: Experiment, args: argparse.Namespace) -> RunResult:
+ 
+     def progress(event):
+         nonlocal bar
+-        if getattr(args, "worker_channel", None) is not None:
+-            args.worker_channel.send(("root", event["run_dir"]))
+-            args.worker_channel = None
+-        if event["stage"] == "recovery_paused" and mode != "json":
+-            print(json.dumps(event, ensure_ascii=False), file=sys.stderr, flush=True)
+         if mode == "json":
+             print(json.dumps(event, ensure_ascii=False), file=sys.stderr, flush=True)
+         elif mode == "bar":
+@@ -162,10 +153,7 @@ async def _run(experiment: Experiment, args: argparse.Namespace) -> RunResult:
+ 
+     previous = signal.signal(signal.SIGTERM, cancel)
+     try:
+-        return await experiment.run(
+-            concurrency=args.concurrency, first=args.first, progress=progress, resume=args.resume,
+-            auto_recover=args.auto_recover,
+-        )
++        return await experiment.run(concurrency=args.concurrency, first=args.first, progress=progress, resume=args.resume)
+     finally:
+         if bar is not None:
+             bar.close()
+@@ -174,10 +162,6 @@ async def _run(experiment: Experiment, args: argparse.Namespace) -> RunResult:
+ 
+ def _execute(args: argparse.Namespace) -> int:
+     try:
+-        if getattr(args, "auto_recover", False) and not hasattr(args, "worker_channel"):
+-            from .supervisor import supervise
+-
+-            return supervise(args)
+         experiment = Experiment.load(
+             args.experiment, dataset_dir=args.dataset_dir, output_dir=args.output_dir, max_turns=args.max_turns,
+         )
+diff --git base/dreamskill_eval/context.py base/dreamskill_eval/context.py
+deleted file mode 100644
+index 0eae728..0000000
+--- base/dreamskill_eval/context.py
++++ /dev/null
+@@ -1,154 +0,0 @@
+-"""Measure the actual Qwen4 chat template before dispatch, with optional recall kept separate."""
+-
+-from __future__ import annotations
+-
+-import base64
+-from dataclasses import dataclass
+-from functools import lru_cache
+-from hashlib import sha256
+-import json
+-import os
+-from pathlib import Path
+-import sys
+-from types import ModuleType
+-from typing import Any
+-
+-from .models_evidence import ModelCallError
+-
+-_FILES = {
+-    "tiktoken.model": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
+-    "tokenizer_config.json": "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15",
+-    "encoding_qwen4.py": "65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7",
+-}
+-
+-
+-class ContextOverflow(ModelCallError):
+-    """Even the required material would exceed the configured context."""
+-
+-
+-@lru_cache(maxsize=1)
+-def _encoder(directory: Path):
+-    try:
+-        import tiktoken
+-    except ImportError:
+-        raise ValueError("Qwen4 context measurement requires tiktoken in the evaluation environment") from None
+-    assets = {}
+-    for name, digest in _FILES.items():
+-        try:
+-            data = (directory / name).read_bytes()
+-        except OSError:
+-            raise ValueError(f"cannot read {name} under DREAMSKILL_QWEN4_TOKENIZER_DIR") from None
+-        if sha256(data).hexdigest() != digest:
+-            raise ValueError(f"Qwen4 tokenizer digest mismatch for {name}")
+-        assets[name] = data
+-    ranks = {
+-        base64.b64decode(token): int(rank)
+-        for token, rank in (line.split() for line in assets["tiktoken.model"].splitlines() if line)
+-    }
+-    config = json.loads(assets["tokenizer_config.json"])
+-    tokenizer = tiktoken.Encoding(
+-        name="qwen4", pat_str=config["pretokenize_regex"], mergeable_ranks=ranks,
+-        special_tokens={entry["content"]: int(i) for i, entry in config["added_tokens_decoder"].items()},
+-    )
+-
+-    class Counter:
+-        def tokenize_segment(self, text, *, allow_special=False):
+-            return tokenizer.encode(text, allowed_special="all") if allow_special else tokenizer.encode_ordinary(text)
+-
+-    module = ModuleType("_dreamskill_pinned_qwen4")
+-    sys.modules[module.__name__] = module
+-    exec(compile(assets["encoding_qwen4.py"], "encoding_qwen4.py", "exec"), module.__dict__)
+-    encoder = module.Qwen4ChatEncoder(Counter())
+-    encoder.strict_arguments = False
+-    return encoder
+-
+-
+-@dataclass(frozen=True)
+-class ContextBudget:
+-    encoder: Any
+-    window: int
+-    output: int
+-    effort: str
+-    preserve_thinking: bool | None
+-
+-    @classmethod
+-    def load(cls, settings) -> ContextBudget | None:
+-        if settings.context_window is None:
+-            return None
+-        if settings.model.rsplit("/", 1)[-1].lower() != "qwen4-35b-a3b":
+-            raise ValueError("context_window requires the verified Qwen4-35B-A3B chat template")
+-        output = settings.max_completion_tokens
+-        if output is None or output >= settings.context_window:
+-            raise ValueError("context_window must exceed the configured max_completion_tokens")
+-        template = settings.chat_template_kwargs
+-        effort = template.reasoning_effort if template else settings.reasoning_effort
+-        if effort not in ("high", "low", "xhigh"):
+-            raise ValueError("Qwen4 context measurement requires a supported explicit reasoning_effort")
+-        location = os.environ.get("DREAMSKILL_QWEN4_TOKENIZER_DIR")
+-        if not location:
+-            raise ValueError("set DREAMSKILL_QWEN4_TOKENIZER_DIR for context_window")
+-        encoder = _encoder(Path(location).expanduser().resolve())
+-        return cls(encoder, settings.context_window, output, effort, template.preserve_thinking if template else None)
+-
+-    def limit(self, tools) -> int:
+-        """Allow for tool argument serialization differences at the serving boundary."""
+-        return self.window - self.output - (64 if tools else 0)
+-
+-    def count(self, messages, tools) -> int:
+-        options = {} if self.preserve_thinking is None else {"preserve_thinking": self.preserve_thinking}
+-        return len(self.encoder.render_tokens(
+-            list(messages), tools=list(tools or ()), reasoning_effort=self.effort, add_generation_prompt=True, **options,
+-        ))
+-
+-    def check(self, messages, tools) -> int:
+-        count = self.count(messages, tools)
+-        limit = self.limit(tools)
+-        if count > limit:
+-            raise ContextOverflow(f"input needs {count} tokens, limit {limit} after reserving output and tools")
+-        return count
+-
+-
+-def fit_notes(request, entries, direct, budget: ContextBudget | None):
+-    """Preserve exact in-budget input. On overflow prefer direct hits, rendering in original order."""
+-    def prefix(texts):
+-        text = "".join(texts)
+-        return [{"role": "system", "content": "Conversation memories for reference:\n" + text}] if text else []
+-
+-    full = prefix(text for _, text in entries)
+-    if budget is None:
+-        return full, {}
+-
+-    def count(extra):
+-        messages = [request.messages[0], *extra, *request.messages[1:]]
+-        return budget.count(messages, request.tools)
+-
+-    original = count(full)
+-    limit = budget.limit(request.tools)
+-    if original <= limit:
+-        return full, {"input_tokens": original, "kept_tokens": original, "removed": 0}
+-    unique = dict(entries)
+-    ranked = list(dict.fromkeys([*direct, *unique]))
+-
+-    def select(n):
+-        keep = set(ranked[:n])
+-        return prefix(text for index, text in unique.items() if index in keep)
+-
+-    extra = select(len(ranked))
+-    kept = count(extra)
+-    if kept > limit:
+-        budget.check(request.messages, request.tools)
+-        low, high = 0, len(ranked)
+-        while high - low > 1:
+-            mid = (low + high) // 2
+-            if count(select(mid)) <= limit:
+-                low = mid
+-            else:
+-                high = mid
+-        extra = select(low)
+-        kept = count(extra)
+-        ranked = ranked[:low]
+-    return extra, {
+-        "input_tokens": original, "kept_tokens": kept, "removed": len(entries) - len(ranked),
+-        "duplicates": len(entries) - len(unique), "dropped_unique": len(unique) - len(ranked),
+-        "kept_indices": ranked,
+-    }
+diff --git base/dreamskill_eval/evidence.py 846164be69be/dreamskill_eval/evidence.py
+index d30e2a1..e99355c 100644
+--- base/dreamskill_eval/evidence.py
++++ 846164be69be/dreamskill_eval/evidence.py
+@@ -16,7 +16,7 @@ import traceback
+ from typing import Any
+ 
+ import eval
+-from eval.recorder import utc_timestamp, write_json
++from eval.recorder import utc_timestamp
+ 
+ from .experiment import CheckResult
+ 
+@@ -50,7 +50,6 @@ class Journal:
+ 
+     def __init__(
+         self, root: Path, row: dict[str, Any], progress: Callable | None, secrets: tuple[str, ...],
+-        *, auto_recover: bool = False,
+     ) -> None:
+         self.root = root
+         self.row = row
+@@ -63,12 +62,9 @@ class Journal:
+         self.session_id = None
+         self.turn = None
+         self._failures: list[BaseException] = []
+-        self.active = ContextVar("active_journal", default=self)
+         self.callback = ContextVar("method_callback", default=None)
+         self._last_call = ContextVar("last_model_call", default=None)
+         self.cancelled = False
+-        self.auto_recover = auto_recover
+-        self.latest: dict | None = None
+ 
+     def location(self) -> dict[str, Any]:
+         return {"stage": self.stage, "phase": self.phase, "session_id": self.session_id, "turn": self.turn}
+@@ -77,14 +73,11 @@ class Journal:
+         """Send detached progress to the observer, never to a method."""
+         if self.progress is not None:
+             row = self.row
+-            reused = row.get("reused_learning", 0)
+             self.progress({
+                 "run_dir": str(self.root), "method": row["method"], "level": row["level"],
+                 "user_id": row["user_id"], "repeat": row["repeat"], "status": row["status"],
+-                "completed": max(0, len(row["completed"]) - reused),
+-                "unexecuted": len(row["unexecuted"]) - max(0, reused - len(row["completed"])),
++                "completed": len(row["completed"]), "unexecuted": len(row["unexecuted"]),
+                 "errors": deepcopy(row["errors"]), **self.location(),
+-                **({"recovery": deepcopy(row["recovery"])} if "recovery" in row else {}),
+             })
+ 
+     def fail(self, exc: BaseException) -> None:
+@@ -115,16 +108,8 @@ class Journal:
+         with (self.directory / f"{name}.jsonl").open("a", encoding="utf-8") as handle:
+             handle.write(text + "\n")
+ 
+-    def _pending(self, data: dict) -> Path:
+-        return self.directory / f"pending-{data['call_id']}-{data['attempt']}.json"
+-
+-    def begin(self, data: dict) -> None:
+-        """Fail closed on process death between dispatch and journalling a known outcome."""
+-        write_json(self._pending(data), data)
+-
+     def call(self, data: dict) -> None:
+         self._append("calls", data)
+-        self.active.get().latest = data
+         self._last_call.set({key: data[key] for key in ("call_id", "attempt", "role", "session_id", "turn")})
+ 
+     def _recent_call(self, location: dict) -> dict | None:
+@@ -134,13 +119,8 @@ class Journal:
+         return None
+ 
+     def trace(self, data: dict) -> None:
+-        location = self.callback.get() or self.active.get().location()
++        location = self.callback.get() or self.location()
+         self._append("model_io", self.public({"stage": location["stage"], **data}))
+-        if self.auto_recover and not data["outcome_unknown"]:
+-            self._pending(data).unlink()
+-            if data["status"] == "succeeded" and data["attempt"] > 1 and data["bucket"] != "environment":
+-                for attempt in range(1, data["attempt"]):
+-                    self._pending({**data, "attempt": attempt}).unlink(missing_ok=True)
+ 
+     def event(self, data: dict) -> None:
+         self._refs.update((data["ref"], data["person_ref"], data["session_ref"]))
+diff --git base/dreamskill_eval/experiment.py 846164be69be/dreamskill_eval/experiment.py
+index 7c48915..fd62c2d 100644
+--- base/dreamskill_eval/experiment.py
++++ 846164be69be/dreamskill_eval/experiment.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ from collections.abc import Awaitable, Callable
+ from copy import deepcopy
+-from dataclasses import dataclass, field
++from dataclasses import dataclass
+ import os
+ from pathlib import Path
+ from typing import Annotated, Any, Literal, Self
+@@ -14,7 +14,6 @@ from pydantic import ConfigDict, Field, JsonValue, ValidationError, field_valida
+ 
+ from eval.types import DEFAULT_MAX_TURNS, FrozenModel, PathInput, ReasoningEffort
+ 
+-from .context import ContextBudget
+ from .discovery import CheckedMethod, check_method, validate_public_options, validation_errors
+ from .models import ModelSettings
+ from .selection import CheckedCase, Selection, select_cases
+@@ -82,7 +81,6 @@ class Experiment(FrozenModel):
+     cases: Literal["flash-15", "all"] | Annotated[list[Selection], Field(min_length=1)] = "all"
+     repeats: int = Field(default=1, ge=1)
+     concurrency: int = Field(default=1, ge=1)
+-    parallel_tests: bool = Field(default=False, exclude_if=lambda x: not x)
+     max_turns: int = Field(default=DEFAULT_MAX_TURNS, ge=1)
+     models: Models
+     methods: dict[Annotated[str, Field(pattern=r"^[a-zA-Z_][a-zA-Z_0-9]*$")], dict[str, JsonValue]] = Field(
+@@ -126,26 +124,18 @@ class Experiment(FrozenModel):
+         if output_dir is None:
+             output_dir = source.parent / config.output_dir if "output_dir" in raw else config.output_dir
+         resolved = {}
+-        for option, location in (("dataset_dir", dataset_dir), ("output_dir", output_dir)):
++        for field, location in (("dataset_dir", dataset_dir), ("output_dir", output_dir)):
+             if not str(location).strip() or ":/" in str(location):
+-                raise ValueError(f"{option} must be a local path")
++                raise ValueError(f"{field} must be a local path")
+             try:
+-                resolved[option] = Path(location).expanduser().resolve()
++                resolved[field] = Path(location).expanduser().resolve()
+             except (OSError, RuntimeError, ValueError):
+-                raise ValueError(f"invalid {option}") from None
++                raise ValueError(f"invalid {field}") from None
+         return config.model_copy(update=resolved)
+ 
+     def check(self) -> CheckResult:
+         """Check all requested methods and cases, even if some methods are unavailable."""
+         cases, errors = select_cases(self.dataset, self.dataset_dir, self.cases)
+-        method_only = {"context_window", "replay_safe_inference", "retry_timeout_seconds", "connect_timeout_seconds"}
+-        for role, settings in self.models.roles().items():
+-            if role != "method" and (fields := method_only.intersection(settings.model_dump())):
+-                errors.append(f"models.{role}: {', '.join(sorted(fields))} supported only for models.method")
+-        try:
+-            ContextBudget.load(self.models.method)
+-        except ValueError as exc:
+-            errors.append(f"models.method: {exc}")
+         levels = {self.dataset_dir / f"L{case.level}" for case in cases}
+         for parent in (self.output_dir, *self.output_dir.parents):
+             if not parent.exists():
+@@ -159,19 +149,14 @@ class Experiment(FrozenModel):
+         methods = {name: check_method(name, params, model=self.models.method) for name, params in self.methods.items()}
+         for name, method in methods.items():
+             errors.extend(f"methods.{name}: {error}" for error in method.errors)
+-        if self.parallel_tests and any(
+-            method.entry != "dreamskill_eval.methods.dreamskill:Method" for method in methods.values()
+-        ):
+-            errors.append("parallel_tests requires the native DreamSkill adapter")
+-        paired = _paired_tests(methods, errors)
+         public = self.model_dump(mode="json", exclude={"cases"})
+         public["selection"] = self.cases if isinstance(self.cases, str) else "custom"
+-        return CheckResult(public, tuple(cases), methods, tuple(errors), paired)
++        return CheckResult(public, tuple(cases), methods, tuple(errors))
+ 
+     async def run(
+         self, *, concurrency: int | None = None, first: bool = False,
+         progress: Callable[[dict[str, Any]], None] | None = None,
+-        after_first: Inspection | None = None, resume: str | Path | None = None, auto_recover: bool = False,
++        after_first: Inspection | None = None, resume: str | Path | None = None,
+     ) -> RunResult:
+         """Run fresh trajectories or resume a compatible run directory. An async after_first must approve the sealed first row to continue."""
+         from .runner import run_experiment
+@@ -181,35 +166,11 @@ class Experiment(FrozenModel):
+             raise ValueError("concurrency must be a positive integer")
+         if type(first) is not bool:
+             raise ValueError("first must be a boolean")
+-        if type(auto_recover) is not bool:
+-            raise ValueError("auto_recover must be a boolean")
+         if progress is not None and not callable(progress):
+             raise ValueError("progress must be a callback")
+         if after_first is not None and (first or not callable(after_first)):
+             raise ValueError("after_first requires a callback and first=False")
+-        return await run_experiment(self.model_copy(deep=True), limit, first, progress, after_first, resume, auto_recover)
+-
+-
+-def _paired_tests(methods: dict[str, CheckedMethod], errors: list[str]) -> dict[str, str]:
+-    """Bind each Test-only retrieval control to a single matching Full configuration."""
+-    arms = {
+-        name: method.settings for name, method in methods.items()
+-        if method.entry == "dreamskill_eval.methods.dreamskill:Method"
+-        and not method.errors and method.settings is not None and method.settings.ablation
+-    }
+-    paired = {}
+-    for name, options in arms.items():
+-        if options.ablation.variant != "bm25":
+-            continue
+-        sources = [
+-            key for key, source in arms.items() if source.ablation.variant == "full"
+-            and source.model_dump(exclude={"ablation"}) == options.model_dump(exclude={"ablation"})
+-        ]
+-        if len(sources) != 1:
+-            errors.append(f"methods.{name}: paired BM25 requires exactly one matching Full method")
+-        else:
+-            paired[name] = sources[0]
+-    return paired
++        return await run_experiment(self.model_copy(deep=True), limit, first, progress, after_first, resume)
+ 
+ 
+ @dataclass(frozen=True)
+@@ -218,7 +179,6 @@ class CheckResult:
+     cases: tuple[CheckedCase, ...]
+     methods: dict[str, CheckedMethod]
+     errors: tuple[str, ...]
+-    paired_tests: dict[str, str] = field(default_factory=dict)
+ 
+     @property
+     def ok(self) -> bool:
+@@ -235,9 +195,6 @@ class CheckResult:
+             "terminal": terminal * repeats,
+             "interactions": (learning + terminal) * repeats,
+         }
+-        planned = {name: counts.copy() for name in self.methods}
+-        for name in self.paired_tests:
+-            planned[name].update(learning=0, interactions=counts["terminal"], reused_learning=counts["learning"])
+         levels = sorted({case.level for case in self.cases})
+         return {
+             **deepcopy(self.config),
+@@ -266,12 +223,9 @@ class CheckResult:
+                     "requires": list(method.requires),
+                     "available": not method.errors,
+                     "errors": list(method.errors),
+-                    "planned": planned[name] if self.cases else None,
+-                    **({"learning_source": self.paired_tests[name]} if name in self.paired_tests else {}),
++                    "planned": counts.copy() if self.cases else None,
+                 }
+                 for name, method in self.methods.items()
+             },
+-            "total": {
+-                key: sum(item[key] for item in planned.values()) for key in counts
+-            } if self.cases else None,
++            "total": {key: count * len(self.methods) for key, count in counts.items()} if self.cases else None,
+         }
+diff --git base/dreamskill_eval/methods/_a_mem_prompts.py 846164be69be/dreamskill_eval/methods/_a_mem_prompts.py
+index 166fc98..a9399e6 100644
+--- base/dreamskill_eval/methods/_a_mem_prompts.py
++++ 846164be69be/dreamskill_eval/methods/_a_mem_prompts.py
+@@ -30,7 +30,6 @@ import json_repair
+ from jsonschema import Draft202012Validator
+ 
+ from ..method import Resources
+-from ..models import InvalidOutput
+ 
+ QUERY = """Given the following question, generate several keywords, using 'cosmos' as the separator.
+ 
+@@ -156,15 +155,7 @@ def _parse(role, schema, response):
+         schema = {**schema, "required": required}
+     error = next(Draft202012Validator(schema).iter_errors(parsed), None)
+     if error is not None:
+-        instruction = f"Correct the JSON at {error.json_path} to satisfy the schema's {error.validator} rule."
+-        if error.validator == "required":
+-            instruction = f"Include all required fields at {error.json_path}: {', '.join(error.validator_value)}."
+-        elif error.validator == "type":
+-            instruction = f"Use the schema type {error.validator_value} at {error.json_path}."
+-        raise InvalidOutput(
+-            f"{role} {error.json_path} ({error.validator}): {error.message}", raw_text=response,
+-            retry_feedback=instruction,
+-        )
++        raise ValueError(f"{role} {error.json_path} ({error.validator}): {error.message}")
+     if role == "a_mem_query" and not parsed["keywords"].strip():
+         raise ValueError("A-MEM query is empty")
+     if role == "a_mem_analysis" and not parsed["context"].strip():
+diff --git base/dreamskill_eval/methods/a_mem.py 846164be69be/dreamskill_eval/methods/a_mem.py
+index 586b6cf..dd9959d 100644
+--- base/dreamskill_eval/methods/a_mem.py
++++ 846164be69be/dreamskill_eval/methods/a_mem.py
+@@ -12,7 +12,6 @@ from typing import Any, Literal
+ 
+ from pydantic import Field
+ 
+-from ..context import fit_notes
+ from ..discovery import MethodSettings
+ from ..events import Exchange, Experience, Message, ToolRequest, ToolResult, Turn
+ from ..method import Receipt, Resources, Session
+@@ -153,30 +152,23 @@ class _Session(Session):
+         k = self.settings.retrieve_k
+         direct = self._search(keywords, k, "query", question.ref)
+         linked = []
+-        entries = []
++        context = ""
+         for hit in direct:
+             note = self.entries[hit["index"]].note
+-            entries.append((hit["index"], note.render()))
++            context += note.render()
+             if self.settings.expand_links:
+                 for index in note.links[:k + 1]:
+                     neighbor = self.entries[index].note
+                     linked.append({"from": note.id, "index": index, "id": neighbor.id})
+-                    entries.append((index, neighbor.render()))
+-
+-        model = self.resources.model
+-
+-        def recall(request):
+-            messages, stats = fit_notes(request, entries, [hit["index"] for hit in direct], model.budget)
+-            self.resources.record(
+-                "a_mem_retrieval", version=self.version, source=question.ref, query=keywords, **fallback,
+-                direct=direct, linked=linked, messages=messages, size=len(self.entries), evolutions=self.evolutions,
+-                **({"budget": stats} if stats else {}),
+-            )
+-            return messages
+-
+-        if model.budget is None:
+-            return await respond(turn, model, extra_messages=recall(None))
+-        return await respond(turn, model, history=recall)
++                    context += neighbor.render()
++        extra = []
++        if context:
++            extra.append({"role": "system", "content": "Conversation memories for reference:\n" + context})
++        self.resources.record(
++            "a_mem_retrieval", version=self.version, source=question.ref, query=keywords, **fallback,
++            direct=direct, linked=linked, messages=extra, size=len(self.entries), evolutions=self.evolutions,
++        )
++        return await respond(turn, self.resources.model, extra_messages=extra)
+ 
+     async def learn_turn(self, exchange: Exchange) -> None:
+         events = [*exchange.tools, exchange.answer]
+diff --git base/dreamskill_eval/methods/dreamskill.py 846164be69be/dreamskill_eval/methods/dreamskill.py
+index de8d94b..20611be 100644
+--- base/dreamskill_eval/methods/dreamskill.py
++++ 846164be69be/dreamskill_eval/methods/dreamskill.py
+@@ -2,15 +2,13 @@
+ 
+ from __future__ import annotations
+ 
+-from dataclasses import dataclass, replace
++from dataclasses import dataclass
+ from hashlib import sha256
+ from pathlib import Path
+ import shutil
+ from typing import TYPE_CHECKING, Literal
+ 
+-from pydantic import Field, model_validator
+-
+-from dreamskill.contracts.types import Ablation
++from pydantic import Field
+ 
+ from ..discovery import MethodSettings
+ from ..events import Experience, Message, ToolRequest, Turn
+@@ -29,7 +27,7 @@ class _Verification(MethodSettings):
+ 
+ 
+ class Method:
+-    """Own one personal workspace and apply the configured learning and retrieval policies."""
++    """Create one empty formal library and use the same selection policy in all sessions."""
+ 
+     version = "2"
+     requires = ("dreamskill", "pydantic_ai")
+@@ -42,13 +40,6 @@ class Method:
+         max_repair_attempts: int = Field(default=3, ge=0)
+         timeout_seconds: float = Field(default=600, gt=0)
+         verification: _Verification = Field(default_factory=_Verification)
+-        ablation: Ablation | None = Field(default=None, exclude_if=lambda arm: arm is None)
+-
+-        @model_validator(mode="after")
+-        def check_study(self):
+-            if self.ablation and (self.decision_mode != "joint_history" or self.verification.enabled):
+-                raise ValueError("set joint_history and disable internal optimization for the study")
+-            return self
+ 
+     @staticmethod
+     async def init(settings: Method.Settings, resources: Resources) -> _Learner:
+@@ -77,7 +68,7 @@ class Method:
+             settings=settings.model_dump(mode="json"), source_sha256={"dreamskill": digest.hexdigest()},
+             method_module_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
+         )
+-        return _Learner(_Snapshot(config, resources, library, settings.ablation))
++        return _Learner(_Snapshot(config, resources, library))
+ 
+ 
+ @dataclass(frozen=True)
+@@ -85,7 +76,6 @@ class _Snapshot:
+     config: dreamskill.AppConfig
+     resources: Resources
+     library: dreamskill.LibraryState
+-    ablation: Ablation | None = None
+ 
+     @property
+     def version(self) -> str:
+@@ -146,14 +136,13 @@ class _Session(Session):
+         try:
+             run = await dreamskill.use(
+                 snapshot.config, request=turn.events[-1].content, context=context,
+-                transport_factory=snapshot.transport, ablation=snapshot.ablation, **tools,
++                transport_factory=snapshot.transport, **tools,
+             )
+         except dreamskill.UseRunError as exc:
+             snapshot.resources.record("dreamskill_use", run_id=exc.details.run_id, status="failed")
+             raise
+         snapshot.resources.record(
+             "dreamskill_use", run_id=run.run_id, version=run.snapshot_id, status=run.status,
+-            **({"ablation": snapshot.ablation.variant} if snapshot.ablation else {}),
+             events=[e.ref for e in turn.events], selection=run.selection.status if run.selection else None,
+             selection_error=run.selection.error.kind if run.selection and run.selection.error else None,
+             selected={s.skill_id: s.version for s in run.selection.skills} if run.selection else {},
+@@ -212,46 +201,20 @@ class _Learner:
+     def __init__(self, snapshot: _Snapshot) -> None:
+         self._snapshot = snapshot
+         self._frozen = False
+-        self._pending = []
+-        self._settled = False
+-
+-    @property
+-    def _arm(self):
+-        return self._snapshot.ablation.variant if self._snapshot.ablation else None
+ 
+     def checkpoint(self):
+-        state = {"snapshot_id": self.version, "library_id": self._snapshot.library.snapshot.library_id}
+-        if self._arm:
+-            state["ablation"] = self._arm
+-            state["person_ref"] = self._snapshot.resources.person_ref
+-            state["frozen"] = self._frozen
+-        if self._arm == "one_shot":
+-            state.update(pending=list(self._pending), settled=self._settled)
+-        return state
+-
+-    def restore(self, state, workspace, *, from_full=False):
++        return {"snapshot_id": self.version, "library_id": self._snapshot.library.snapshot.library_id}
++
++    def restore(self, state, workspace):
+         import dreamskill
+         from eval.recorder import write_json
+ 
+-        if from_full:
+-            if self._arm != "bm25" or state.get("ablation") != "full" or state.get("frozen") is not True:
+-                raise ValueError("paired BM25 requires a frozen Full checkpoint")
+-        elif state.get("ablation") != self._arm:
+-            raise ValueError("cannot restore a checkpoint from another study arm")
+-        if self._arm and state.get("person_ref") != self._snapshot.resources.person_ref:
+-            raise ValueError("cannot restore a checkpoint from another person")
+-        if self._arm:
+-            self._frozen = state["frozen"]
+-        if self._arm == "one_shot":
+-            self._pending = list(state["pending"])
+-            self._settled = state["settled"]
+         config = self._snapshot.config
+         target = config.libraries_dir / state["library_id"]
+         shutil.copytree(workspace / "libraries" / state["library_id"], target, dirs_exist_ok=True)
+-        if not from_full and (workspace / "runs").exists():
+-            shutil.copytree(workspace / "runs", config.runs_dir, dirs_exist_ok=True)
+-        write_json(target / "current.json", {k: state[k] for k in ("library_id", "snapshot_id")})
+-        self._snapshot = replace(self._snapshot, library=dreamskill.read_library(config))
++        shutil.copytree(workspace / "runs", config.runs_dir, dirs_exist_ok=True)
++        write_json(target / "current.json", state)
++        self._snapshot = _Snapshot(config, self._snapshot.resources, dreamskill.read_library(config))
+ 
+     @property
+     def version(self) -> str:
+@@ -260,49 +223,22 @@ class _Learner:
+ 
+     async def open_session(self) -> _Session:
+         """Open a learning session without modifying the library."""
+-        if self._arm == "bm25":
+-            raise RuntimeError("paired BM25 does not run learning sessions")
+         return await self._snapshot.open_session()
+ 
+     async def learn_session(self, session: _Session, experience: Experience) -> Receipt:
+         """Submit one public conversation and verify settlement before accepting a new version."""
++        import dreamskill
++
+         before = self._snapshot
+-        if self._frozen or self._settled or session.snapshot is not before:
++        if self._frozen or session.snapshot is not before:
+             raise RuntimeError("DreamSkill learning requires a session from the active library")
+         before.verify()
+         events = [event.ref for event in experience.events]
+-        conversation = _conversation(experience, session.selections, workflow=before.config.decision_mode == "workflow")
+-        if self._arm == "one_shot":
+-            if before.library.skills:
+-                raise RuntimeError("one-shot learning must start from an empty library")
+-            ref = before.resources.record("dreamskill_pending", events=events, position=len(self._pending) + 1)
+-            self._pending.append({"conversation": conversation, "events": events})
+-            return Receipt(
+-                decision="pending", version=self.version, evidence=(ref,),
+-                reason="Buffered the public session for one end-of-learning update.",
+-            )
+-        return await self._learn(conversation, events)
+-
+-    async def settle(self) -> Receipt:
+-        """Submit one ordered batch before freeze. Preserve the buffer on failure."""
+-        if self._frozen or self._settled or self._arm != "one_shot" or not self._pending:
+-            raise RuntimeError("no pending one-shot batch")
+-        self._snapshot.verify()
+-        receipt = await self._learn(
+-            [item["conversation"] for item in self._pending],
+-            [event for item in self._pending for event in item["events"]],
+-        )
+-        self._settled = True
+-        self._pending.clear()
+-        return receipt
+-
+-    async def _learn(self, conversations, events) -> Receipt:
+-        import dreamskill
+-
+-        before = self._snapshot
+         try:
+             run = await dreamskill.learn(
+-                before.config, conversations=conversations, ablation=before.ablation,
++                before.config, conversations=_conversation(
++                    experience, session.selections, workflow=before.config.decision_mode == "workflow",
++                ),
+                 transport_factory=before.transport,
+             )
+         except (dreamskill.LearningRunError, dreamskill.LearningCancelledError) as exc:
+@@ -314,7 +250,7 @@ class _Learner:
+                 stage=exc.stage, error_kind=failure.kind if failure else None,
+             )
+             if (
+-                self._arm != "one_shot" and status == "failed" and exc.stage == "decision" and failure is not None
++                status == "failed" and exc.stage == "decision" and failure is not None
+                 and failure.kind in {"invalid_output", "repair_exhausted", "truncated"} and exc.details.archive_error is None
+                 and exc.published is False and exc.initial_snapshot_id == exc.final_snapshot_id == before.version
+             ):
+@@ -344,9 +280,9 @@ class _Learner:
+             and (run.residual_audit is None or run.residual_audit.status != "failed")
+             and all(item.error and item.error.kind in {"invalid_output", "repair_exhausted", "truncated"} for item in failed)
+         )
+-        if run.status != "completed" and (not rejected_outputs or self._arm == "one_shot"):
++        if run.status != "completed" and not rejected_outputs:
+             raise RuntimeError(f"DreamSkill learning incomplete ({run.status}, {run.run_id})")
+-        self._snapshot = replace(before, library=library)
++        self._snapshot = _Snapshot(before.config, before.resources, library)
+         reason = f"Adopted {run.adopted_count}, kept {run.kept_count}, skipped {run.skipped_count}"
+         if failed:
+             reason += f", rejected invalid outputs {len(failed)}"
+@@ -357,21 +293,6 @@ class _Learner:
+ 
+     async def freeze(self) -> _Snapshot:
+         """Close learning after the last synchronous settlement and recheck the formal state."""
+-        if self._arm == "bm25" and not self._frozen:
+-            raise RuntimeError("paired BM25 requires a frozen Full checkpoint")
+-        if self._pending or (self._arm == "one_shot" and not self._settled):
+-            raise RuntimeError("one-shot learning must finish settlement before freeze")
+         self._snapshot.verify()
+         self._frozen = True
+         return self._snapshot
+-
+-    def paired_bm25(self, *, top_k: int, min_score: float) -> _Snapshot:
+-        """Fork only the retrieval policy. Use the same immutable library and fresh sessions."""
+-        if not self._frozen or self._arm != "full":
+-            raise RuntimeError("paired BM25 requires the frozen Full learner")
+-        self._snapshot.verify()
+-        settings = Ablation(variant="bm25", top_k=top_k, min_score=min_score)
+-        self._snapshot.resources.record(
+-            "dreamskill_paired_retrieval", version=self.version, ablation=settings.model_dump(mode="json"),
+-        )
+-        return replace(self._snapshot, ablation=settings)
+diff --git base/dreamskill_eval/models.py 846164be69be/dreamskill_eval/models.py
+index 8e00a24..5119991 100644
+--- base/dreamskill_eval/models.py
++++ 846164be69be/dreamskill_eval/models.py
+@@ -23,7 +23,6 @@ from eval._client import REPLY_GENERATION_ROLE, RETRY_DELAYS, STRUCTURED_OBSERVE
+ from eval._completion_transport import UNKNOWN_OUTCOME, CompletionTransport, TrackedOpenAI, _build_tracked_http_client
+ from eval.types import FrozenModel, NonEmptyText, ReasoningEffort
+ 
+-from .context import ContextBudget
+ from .models_evidence import CallScope, EvidenceWriteError, ModelCallError, Purpose, Record, summarize_calls
+ 
+ __all__ = ["CompletionTruncated", "MethodModel", "ModelCallError", "ModelServices", "ModelSettings", "summarize_calls"]
+@@ -54,10 +53,6 @@ class ModelSettings(ModelConfig):
+ 
+     model_config = ConfigDict(hide_input_in_errors=True, allow_inf_nan=False)
+     thinking: bool | None = None
+-    context_window: int | None = Field(default=None, gt=0, exclude_if=lambda v: v is None)
+-    replay_safe_inference: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
+-    retry_timeout_seconds: float | None = Field(default=None, gt=0, exclude_if=lambda v: v is None)
+-    connect_timeout_seconds: float | None = Field(default=None, gt=0, exclude_if=lambda v: v is None)
+     expected_response_model: NonEmptyText | None = None
+     chat_template_kwargs: ChatTemplateSettings | None = Field(default=None, exclude_if=lambda v: v is None)
+     temperature: Annotated[float, Field(ge=0, le=2)] | None = Field(default=None, exclude_if=lambda v: v is None)
+@@ -102,14 +97,11 @@ class MethodModel:
+ 
+     def __init__(
+         self, settings: ModelSettings, client: AsyncOpenAI, scope: ContextVar[_MethodScope | None],
+-        *, auto_recover: bool = False,
+     ) -> None:
+         self._settings = settings
+         self._client = client
+         self._scope = scope
+-        self._auto_recover = auto_recover
+         self._semaphore = asyncio.Semaphore(settings.concurrency)
+-        self.budget = ContextBudget.load(settings)
+         self._closing = False
+         self._active: dict[asyncio.Task, tuple[_MethodScope, asyncio.Future[None]]] = {}
+ 
+@@ -230,38 +222,24 @@ class MethodModel:
+         original_messages = request["messages"]
+         attempt = 1
+         while True:
+-            retry_empty_limit = False
+             try:
+                 with scope.attempt(
+                     role, call_id, attempt, purpose, expected_response_model=self._settings.expected_response_model,
+                 ) as wire:
+-                    if self.budget is not None:
+-                        self.budget.check(request["messages"], request.get("tools"))
+-                    timeout = self._settings.timeout_seconds
+-                    if attempt > 1 and self._settings.retry_timeout_seconds is not None:
+-                        timeout = self._settings.retry_timeout_seconds
+-                    connect = self._settings.connect_timeout_seconds or timeout
+-                    async with self._semaphore, asyncio.timeout(timeout):
+-                        response = await self._client.chat.completions.create(
+-                            **request, timeout=httpx.Timeout(timeout, connect=min(connect, timeout)),
+-                        )
++                    async with self._semaphore, asyncio.timeout(self._settings.timeout_seconds):
++                        response = await self._client.chat.completions.create(**request)
+                     if len(response.choices) == 1:
+                         choice = response.choices[0]
+                         message = choice.message
+-                        blank = (
+-                            "content" in message.model_fields_set
++                        empty = (
++                            choice.finish_reason == "stop" and "content" in message.model_fields_set
+                             and not message.tool_calls and message.function_call is None and not message.refusal
+                             and (message.content is None or isinstance(message.content, str) and not message.content.strip())
+                         )
+-                        empty = blank and choice.finish_reason == "stop"
+                         if native_repair and (choice.finish_reason == "length" or empty):
+                             return None, wire.body
+                         if empty:
+                             raise InvalidOutput(f"{role} expected nonempty text")
+-                        retry_empty_limit = (
+-                            blank and choice.finish_reason == "length" and self._auto_recover
+-                            and self._settings.replay_safe_inference and (purpose or scope.purpose) == "answer"
+-                        )
+                     if response.choices and response.choices[0].finish_reason == "length":
+                         raise CompletionTruncated("model output reached the token limit")
+                     answer = CompletionTransport._extract_completion(response, allow_tools=allow_tools)
+@@ -269,16 +247,12 @@ class MethodModel:
+                         try:
+                             answer = parse(answer)
+                         except ValueError as exc:
+-                            if self._auto_recover and isinstance(exc, InvalidOutput):
+-                                raise
+                             raise InvalidOutput(str(exc), raw_text=answer) from exc
+                         if isawaitable(answer):
+                             answer = await answer
+                     return answer, wire.body
+             except (InvalidOutput, CompletionTruncated) as exc:
+-                if attempt > self._settings.max_retries:
+-                    raise
+-                if parse is None and isinstance(exc, CompletionTruncated) and not retry_empty_limit:
++                if attempt > self._settings.max_retries or (parse is None and isinstance(exc, CompletionTruncated)):
+                     raise
+                 if isinstance(exc, InvalidOutput) and exc.retry_feedback:
+                     last = original_messages[-1]
+@@ -292,9 +266,7 @@ class MethodModel:
+                 transient = exc.status_code in (408, 409, 429) or exc.status_code >= 500
+                 error = ModelCallError(f"model request failed with HTTP {exc.status_code}", status_code=exc.status_code)
+             except (APIConnectionError, httpx.RequestError, TimeoutError) as exc:
+-                if wire.outcome_unknown and (
+-                    not self._settings.replay_safe_inference or attempt > self._settings.max_retries
+-                ):
++                if wire.outcome_unknown:
+                     raise ModelCallError(UNKNOWN_OUTCOME) from None
+                 transient = True
+                 error = ModelCallError(type(exc).__name__)
+@@ -340,8 +312,6 @@ class ModelServices:
+         rubric_check_retry_max_tokens: int | None = None,
+         record: Callable[[Record], None] | None = None,
+         trace: Callable[[Record], None] | None = None,
+-        start: Callable[[Record], None] | None = None,
+-        auto_recover: bool = False,
+     ) -> None:
+         self.simulator = simulator.environment_config()
+         self.rubric_check = rubric_check.environment_config() if rubric_check is not None else None
+@@ -359,7 +329,6 @@ class ModelServices:
+         self._rubric_retry_limit = rubric_check_retry_max_tokens
+         self._record = record
+         self._trace = trace
+-        self._start = start
+         self._records: list[Record] = []
+         self._scope: ContextVar[_MethodScope | None] = ContextVar("method_scope", default=None)
+         base_url, key = method.resolve_endpoint()
+@@ -369,7 +338,7 @@ class ModelServices:
+                 trust_env=method.trust_env, loopback_attempt_headers=method.loopback_attempt_headers,
+             ),
+         )
+-        self.method = MethodModel(method, self._client, self._scope, auto_recover=auto_recover)
++        self.method = MethodModel(method, self._client, self._scope)
+ 
+     @property
+     def records(self) -> list[Record]:
+@@ -407,7 +376,7 @@ class ModelServices:
+         """Attribute calls in a method callback without revealing the phase to the method."""
+         if purpose not in ("answer", "update", "mixed"):
+             raise ValueError("invalid method call purpose")
+-        scope = _MethodScope(phase, session_id, turn, purpose, self._append, trace=self._trace, start=self._start)
++        scope = _MethodScope(phase, session_id, turn, purpose, self._append, trace=self._trace)
+         token = self._scope.set(scope)
+         try:
+             yield scope
+@@ -426,7 +395,7 @@ class ModelServices:
+                 truncated_checks.add(row["call_id"])
+             self._append(row)
+ 
+-        scope = CallScope(phase, session_id, turn, "environment", record, trace=self._trace, start=self._start)
++        scope = CallScope(phase, session_id, turn, "environment", record, trace=self._trace)
+ 
+         @contextmanager
+         def observe(config: ModelConfig, schema: str, call_id: str, attempt: int) -> Iterator[dict[str, Any]]:
+diff --git base/dreamskill_eval/models_evidence.py 846164be69be/dreamskill_eval/models_evidence.py
+index c5afd8d..1123470 100644
+--- base/dreamskill_eval/models_evidence.py
++++ 846164be69be/dreamskill_eval/models_evidence.py
+@@ -235,7 +235,6 @@ class CallScope:
+     record: Callable[[Record], None]
+     usage: TokenUsage = field(default_factory=TokenUsage)
+     trace: Callable[[Record], None] | None = None
+-    start: Callable[[Record], None] | None = None
+ 
+     def __post_init__(self) -> None:
+         if self.phase not in ("learning", "terminal"):
+@@ -259,11 +258,6 @@ class CallScope:
+         detail = None
+         cancelled = None
+         status = "succeeded"
+-        if self.start is not None:
+-            self.start({
+-                "call_id": call_id, "attempt": number, "role": role, "started_at": started_at,
+-                "bucket": bucket, "session_id": self.session_id, "turn": self.turn,
+-            })
+         with track_http(call_attempt=(call_id, number)) as wire:
+             wire.validate_response = lambda response: _validate_response(response, expected_response_model)
+             try:
+diff --git base/dreamskill_eval/parallel.py base/dreamskill_eval/parallel.py
+deleted file mode 100644
+index d01f2ea..0000000
+--- base/dreamskill_eval/parallel.py
++++ /dev/null
+@@ -1,165 +0,0 @@
+-"""Schedule isolated terminal sessions and assemble them in public plan order."""
+-
+-from __future__ import annotations
+-
+-import asyncio
+-from copy import copy
+-from pathlib import Path
+-import shutil
+-from tempfile import TemporaryDirectory
+-
+-from eval import EvalEnv
+-from eval.dataset import read_json
+-from eval.recorder import safe_filename_component, write_json
+-
+-from .checkpoint import _JOURNALS
+-from .evidence import ProtocolError
+-
+-
+-def _session_path(user, index, sid):
+-    return Path("trajectories") / user / "sessions" / f"{index:04d}_{safe_filename_component(sid)}.json"
+-
+-
+-class ParallelTests:
+-    """Keep the original learning checkpoint and one durable commit per finished Test."""
+-
+-    def __init__(self, slots, on_freeze):
+-        self.slots = slots
+-        self.on_freeze = on_freeze
+-        self.learning = False
+-        self.ready = {}
+-        self.case = None
+-
+-    async def __aenter__(self):
+-        await self.slots.acquire()
+-        self.learning = True
+-        return self
+-
+-    def release(self):
+-        if self.learning:
+-            self.slots.release()
+-            self.learning = False
+-
+-    async def __aexit__(self, *args):
+-        self.release()
+-
+-    async def run(self, owner, case):
+-        log = owner.log
+-        self.case = case
+-        self.release()
+-        frozen = read_json(log.directory / "checkpoint.json")
+-        prefix = list(case.learning_session_ids)
+-        if frozen["pending"] or frozen["completed"][:len(prefix)] != prefix or frozen["version"] != owner.version:
+-            raise ProtocolError("invalid learning prefix")
+-        write_json(log.directory / "frozen.json", {**frozen, "completed": prefix})
+-        self.on_freeze(log.row)
+-        log.stage, log.session_id, log.turn = "test_ready", None, None
+-        log.notify()
+-        tasks = [
+-            asyncio.create_task(self._test(owner, index, sid))
+-            for index, sid in enumerate(case.terminal_session_ids) if sid not in log.row["completed"]
+-        ]
+-        results = await asyncio.gather(*tasks, return_exceptions=True)
+-        for result in results:
+-            if isinstance(result, BaseException):
+-                raise result
+-
+-    async def _test(self, owner, index, sid):
+-        log = owner.log
+-        key = Path("tests") / f"{index:04d}"
+-        identity = {"session": sid, "version": owner.version, "person": owner.resources.person_ref}
+-        for attempt in reversed(log.row.get("attempts", [])):
+-            source = log.root / attempt["directory"] / key
+-            if (source / "done.json").is_file():
+-                if read_json(source / "done.json") != identity:
+-                    raise ProtocolError("different frozen source for completed Test")
+-                self._confirm(log, sid, source)
+-                return
+-        async with self.slots:
+-            branch = copy(owner)
+-            child = branch.log = copy(log)
+-            child.directory = log.directory / key
+-            child.directory.mkdir(parents=True)
+-            child.session_id, child.turn, child.stage = sid, None, "next_session"
+-            child.latest = None
+-            child.row = {**log.row, "errors": []}
+-            child._failures = []
+-            for name in _JOURNALS:
+-                (child.directory / f"{name}.jsonl").touch()
+-            token = log.active.set(child)
+-            try:
+-                await self._play(branch, sid)
+-                write_json(child.directory / "done.json", identity)
+-            except BaseException as exc:
+-                if not log.row["errors"]:
+-                    log.stage, log.session_id, log.turn = child.stage, sid, child.turn
+-                    log.latest = child.latest
+-                log.fail(exc)
+-                raise
+-            finally:
+-                log.active.reset(token)
+-            self._confirm(log, sid, child.directory)
+-
+-    def _confirm(self, log, sid, directory):
+-        self.ready[sid] = directory
+-        log.row["unexecuted"].remove(sid)
+-        log.row["completed"].append(sid)
+-        log.stage, log.session_id, log.turn = "session_completed", sid, None
+-        log.notify()
+-
+-    async def _play(self, branch, sid):
+-        user = self.case.user_id
+-        directory = branch.log.directory
+-        config = self.config.model_copy(update={
+-            "output_dir": directory / "environment", "terminal_session_ids": {user: (sid,)},
+-        })
+-        env = branch.env = await EvalEnv.init(config)
+-        try:
+-            await env.reset(user)
+-            env.restore_sessions(self.config.output_dir, self.case.learning_session_ids)
+-            raw = await env.next_session(phase="terminal")
+-            if raw is None or raw.session_id != sid or raw.phase != "terminal":
+-                raise ProtocolError("wrong parallel Test session")
+-            await branch._session(raw, branch.frozen)
+-            if await env.next_session(phase="terminal") is not None:
+-                raise ProtocolError("unexpected extra Test session")
+-        finally:
+-            report = await env.close()
+-        if report.run_status != "completed" or report.score_status != "completed":
+-            raise ProtocolError("incomplete parallel Test")
+-        record = env.run_dir / _session_path(user, len(self.case.learning_session_ids), sid)
+-        (directory / "session.json").hardlink_to(record)
+-        shutil.rmtree(env.run_dir)
+-
+-    async def assemble(self, log):
+-        """Restore byte-identical records through the standard environment and score them once together."""
+-        case = self.case
+-        done = set(log.row["completed"])
+-        ordered = [*case.learning_session_ids, *case.terminal_session_ids]
+-        if done != set(ordered):
+-            raise ProtocolError("parallel Test results incomplete")
+-        log.row["completed"] = ordered
+-        config = self.config.model_copy(update={"output_dir": log.directory / "environment"})
+-        env = await EvalEnv.init(config)
+-        try:
+-            await env.reset(case.user_id)
+-            with TemporaryDirectory(dir=log.directory) as stage:
+-                for index, sid in enumerate(ordered):
+-                    name = _session_path(case.user_id, index, sid)
+-                    source = self.ready[sid] / "session.json" if sid in self.ready else self.config.output_dir / name
+-                    dst = Path(stage) / name
+-                    dst.parent.mkdir(parents=True, exist_ok=True)
+-                    dst.hardlink_to(source)
+-                env.restore_sessions(Path(stage), ordered)
+-        finally:
+-            report = await env.close()
+-        data = read_json(log.directory / "checkpoint.json")
+-        for name in _JOURNALS:
+-            with (log.directory / f"{name}.jsonl").open("ab") as out:
+-                for sid in case.terminal_session_ids:
+-                    if sid in self.ready:
+-                        with (self.ready[sid] / f"{name}.jsonl").open("rb") as src:
+-                            shutil.copyfileobj(src, out)
+-                data["offsets"][name] = out.tell()
+-        write_json(log.directory / "checkpoint.json", {**data, "completed": ordered, "environment": "environment"})
+-        return report
+diff --git base/dreamskill_eval/recovery.py base/dreamskill_eval/recovery.py
+deleted file mode 100644
+index cf9ca3f..0000000
+--- base/dreamskill_eval/recovery.py
++++ /dev/null
+@@ -1,120 +0,0 @@
+-"""Bound automatic recovery to known transient failures and confirmed session boundaries."""
+-
+-from __future__ import annotations
+-
+-from pathlib import Path
+-from typing import Any
+-
+-from eval.dataset import read_json
+-from eval.recorder import utc_timestamp
+-
+-RESTART_DELAYS = (5, 10, 15)
+-_STAGES = {"respond", "learn_turn", "learn_session", "step"}
+-
+-
+-def pending(directory: Path) -> bool:
+-    return any(directory.glob("pending-*.json"))
+-
+-
+-def _latest_checkpoint(root, row):
+-    for attempt in (row, *reversed(row.get("attempts", []))):
+-        path = root / attempt["directory"] / "checkpoint.json"
+-        if path.is_file():
+-            return path
+-    return None
+-
+-
+-def pause(row, reason):
+-    row["status"] = "failed"
+-    row["recovery"] = {**row.get("recovery", {}), "status": "paused", "reason": reason, "at": utc_timestamp()}
+-
+-
+-def _schedule(row, fingerprint):
+-    previous = row.get("recovery", {})
+-    boundary = len(row["completed"])
+-    same = previous.get("confirmed") == boundary
+-    count = previous.get("count", 0) if same else 0
+-    if count >= len(RESTART_DELAYS):
+-        pause(row, "session_limit")
+-        return False
+-    if same and fingerprint == previous.get("failure"):
+-        pause(row, "repeated_failure")
+-        return False
+-    row["recovery"] = {
+-        "status": "retrying", "confirmed": boundary, "count": count + 1,
+-        "failure": fingerprint, "at": utc_timestamp(),
+-    }
+-    return True
+-
+-
+-def retry_session(log) -> bool:
+-    """Only failures attributed to the active turn may trigger a fresh session."""
+-    row, call = log.row, log.latest
+-    if pending(log.directory):
+-        pause(row, "outcome_unknown")
+-        return False
+-    if row["status"] == "completed":
+-        if "recovery" in row:
+-            row["recovery"].update(status="recovered", at=utc_timestamp())
+-        return False
+-    if len(row["errors"]) != 1 or not call or call["status"] != "failed":
+-        pause(row, "review_required")
+-        return False
+-    error, code = row["errors"][0], call["status_code"]
+-    if (
+-        error["stage"] not in _STAGES or not error["session_id"]
+-        or (error["session_id"], error["turn"]) != (call["session_id"], call["turn"])
+-        or (error["stage"] == "step") != (call["bucket"] == "environment")
+-        or error["type"] not in {"ModelCallError", "UseRunError", "LearningRunError", "ProtocolError", "APIStatusError"}
+-        or (error["type"] == "ProtocolError" and error.get("reason") != "simulator_error")
+-    ):
+-        pause(row, "review_required")
+-        return False
+-    rejected = code in (408, 409, 429) or (code is not None and 500 <= code <= 599)
+-    unsent = not call["sent"] and call["error"] in {
+-        "APIConnectionError", "APITimeoutError", "ConnectError", "ConnectTimeout", "TimeoutError", "PoolTimeout",
+-    }
+-    if not (rejected or unsent):
+-        pause(row, "permanent_error")
+-        return False
+-    if row["completed"] and _latest_checkpoint(log.root, row) is None:
+-        pause(row, "missing_checkpoint")
+-        return False
+-    return _schedule(row, [error["stage"], error["turn"], call["role"], code or call["error"]])
+-
+-
+-def after_exit(root: Path, previous: dict[str, Any], fresh: dict[str, Any]) -> bool:
+-    """Preserve paused rows, including a worker killed before a call could be accounted for."""
+-    directory = root / previous["directory"]
+-    if not directory.exists():
+-        return True
+-    if previous["status"] == "failed" and previous.get("recovery", {}).get("status") != "retrying":
+-        fresh.update(previous)
+-        return False
+-    path = _latest_checkpoint(root, previous)
+-    if path is not None:
+-        saved = read_json(path)
+-        completed = saved["completed"]
+-        if completed != fresh["unexecuted"][:len(completed)]:
+-            raise ValueError("checkpoint is not a prefix of the planned sessions")
+-        previous["completed"] = completed
+-        previous["unexecuted"] = fresh["unexecuted"][len(completed):]
+-    reason = None
+-    if pending(directory):
+-        reason = "outcome_unknown"
+-    elif (previous["completed"] and path is None) or (directory / "no-checkpoint.json").exists():
+-        reason = "missing_checkpoint"
+-    elif (directory / "failures.jsonl").exists() and (directory / "failures.jsonl").stat().st_size:
+-        if previous.get("recovery", {}).get("status") != "retrying" and previous["status"] != "cancelled":
+-            reason = "unsealed_failure"
+-    if reason:
+-        pause(previous, reason)
+-    elif previous["status"] != "cancelled" and previous["status"] != "failed":
+-        _schedule(previous, ["worker_exit"])
+-    if previous.get("recovery", {}).get("status") == "paused":
+-        fresh.update(previous)
+-        return False
+-    if "recovery" in previous:
+-        fresh["recovery"] = previous["recovery"].copy()
+-        fresh["recovery"]["status"] = "resuming"
+-    return True
+diff --git base/dreamskill_eval/report.py 846164be69be/dreamskill_eval/report.py
+index bae004a..41255e2 100644
+--- base/dreamskill_eval/report.py
++++ 846164be69be/dreamskill_eval/report.py
+@@ -148,8 +148,6 @@ class _Trajectory:
+     def read(cls, root: Path, row: Row, case: Row) -> Self:
+         directory = Path(row["directory"])
+         environment = directory / "environment"
+-        if not (root / environment / "run.json").is_file() and (root / directory / "learning/run.json").is_file():
+-            environment = directory / "learning"
+         files = {name: directory / f"{name}.jsonl" for name in ("calls", "events", "decisions", "versions")}
+         files.update(manifest=Path("run.json"), environment=environment / "run.json",
+                      report=environment / "report/report.json")
+@@ -178,8 +176,6 @@ class _Trajectory:
+                 raise ValueError(f"environment does not match scheduled sessions in {directory}")
+             interrupted = {r.session_id: r for r in archive.incomplete_sessions}
+             for index, record in enumerate(saved[user]):
+-                if row.get("reused_learning") and record.phase == "learning":
+-                    continue
+                 sid = record.session_id
+                 filename = f"{index:04d}_{safe_filename_component(sid)}.json"
+                 records[sid] = str(environment / plan.directory / "sessions" / filename)
+@@ -194,8 +190,6 @@ class _Trajectory:
+         completed, unopened = set(row["completed"]), set(row["unexecuted"])
+         sessions = []
+         for phase in ("learning", "terminal"):
+-            if phase == "learning" and row.get("reused_learning"):
+-                continue
+             for sid in case[f"{phase}_session_ids"]:
+                 if sid in unopened:
+                     status = "unexecuted"
+diff --git base/dreamskill_eval/runner.py 846164be69be/dreamskill_eval/runner.py
+index edda60f..a9a2c5a 100644
+--- base/dreamskill_eval/runner.py
++++ 846164be69be/dreamskill_eval/runner.py
+@@ -13,18 +13,17 @@ from uuid import uuid4
+ from eval import EvalConfigError, EvalEnv, RunConfig
+ from eval.recorder import utc_timestamp, write_json
+ 
+-from . import checkpoint, recovery
++from . import checkpoint
+ from .discovery import CheckedMethod
+ from .evidence import Journal, ProtocolError, provenance
+ from .experiment import Experiment, Inspection, RunResult
+ from .models import ModelServices, summarize_calls
+-from .parallel import ParallelTests
+ from .selection import CheckedCase
+ from .trajectory import Trajectory
+ 
+ 
+ async def _execute(
+-    experiment: Experiment, method: CheckedMethod, case: CheckedCase, log: Journal, parallel=None,
++    experiment: Experiment, method: CheckedMethod, case: CheckedCase, log: Journal,
+ ) -> None:
+     row = log.row
+     row["status"] = "running"
+@@ -42,20 +41,17 @@ async def _execute(
+             rubric_check_max_tokens=experiment.models.rubric_check_max_tokens,
+             rubric_check_retry_max_tokens=experiment.models.rubric_check_retry_max_tokens,
+             record=log.call, trace=log.trace,
+-            start=log.begin if log.auto_recover else None, auto_recover=log.auto_recover,
+         )
+         async with services:
+             log.stage = "environment_init"
+             config = RunConfig(
+-                **case.run_kwargs(experiment.dataset_dir), output_dir=log.directory / ("learning" if parallel else "environment"),
++                **case.run_kwargs(experiment.dataset_dir), output_dir=log.directory / "environment",
+                 simulator=services.simulator, rubric_check=services.rubric_check,
+                 max_turns=experiment.max_turns, system_name=row["method"],
+             )
+-            if parallel:
+-                parallel.config = config
+             env = await EvalEnv.init(config)
+             try:
+-                await Trajectory(env, services, log).run(method, case, parallel)
++                await Trajectory(env, services, log).run(method, case)
+             except BaseException as exc:
+                 log.fail(exc)
+                 raise
+@@ -70,8 +66,6 @@ async def _execute(
+                 except asyncio.CancelledError as exc:
+                     log.fail(exc)
+                     report = await env.close(error=error)
+-                if parallel and not row["errors"]:
+-                    report = await parallel.assemble(log)
+                 row.update(run_status=report.run_status, score_status=report.score_status)
+                 if not row["errors"] and (report.run_status != "completed" or report.score_status != "completed"):
+                     raise ProtocolError("incomplete environment run or scoring")
+@@ -96,7 +90,7 @@ async def _execute(
+ 
+ async def run_experiment(
+     experiment: Experiment, concurrency: int, first: bool, progress: Callable | None, after_first: Inspection | None,
+-    resume: str | Path | None = None, auto_recover: bool = False,
++    resume: str | Path | None = None,
+ ) -> RunResult:
+     """Seal the scheduled scope, including work that never started after cancellation."""
+     plan = experiment.check()
+@@ -116,9 +110,8 @@ async def run_experiment(
+         endpoints[role] = settings.model_copy(update={"base_url": url})
+     experiment = experiment.model_copy(update={"models": experiment.models.model_copy(update=endpoints)})
+     root = Path(resume).expanduser().resolve() if resume is not None else experiment.output_dir / f"run-{uuid4().hex}"
+-    ordered = sorted(plan.methods, key=lambda name: name in plan.paired_tests)
+     jobs = (
+-        (name, case, repeat) for name in ordered for case in plan.cases
++        (name, case, repeat) for name in plan.methods for case in plan.cases
+         for repeat in range(1, experiment.repeats + 1)
+     )
+     scheduled = list(islice(jobs, 1) if first else jobs)
+@@ -129,7 +122,6 @@ async def run_experiment(
+             "unexecuted": [*case.learning_session_ids, *case.terminal_session_ids], "errors": [],
+             "run_status": None, "score_status": None, "initial_version": None, "frozen_version": None,
+             "costs": summarize_calls([]), "workspace": None,
+-            **({"reused_learning": len(case.learning_session_ids)} if name in plan.paired_tests else {}),
+         }
+         for index, (name, case, repeat) in enumerate(scheduled, 1)
+     ]
+@@ -141,8 +133,6 @@ async def run_experiment(
+         "concurrency": concurrency, "first": first, "trajectories": rows, "versions": provenance(plan),
+         "inspection": inspection, "input_sha256": checkpoint.input_digest(experiment.dataset_dir, plan.cases),
+     }
+-    if auto_recover:
+-        manifest["auto_recover"] = True
+     if resume is None:
+         root.mkdir(parents=True, mode=0o700)
+     with checkpoint.exclusive_run(root):
+@@ -156,85 +146,28 @@ async def _schedule(root, manifest, scheduled, experiment, plan, secrets, progre
+     inspection = manifest["inspection"]
+     concurrency = manifest["concurrency"]
+     write_json(root / "run.json", manifest)
+-    dependents = {}
+-    for (name, case, repeat), row in zip(scheduled, rows, strict=True):
+-        if name in plan.paired_tests and row["status"] == "queued":
+-            source = (plan.paired_tests[name], case, repeat)
+-            dependents.setdefault(source, []).append(((name, case, repeat), row))
+-    queue = iter(
+-        (job, row) for job, row in zip(scheduled, rows, strict=True)
+-        if job[0] not in plan.paired_tests and (row["status"] == "queued" or job in dependents)
+-    )
+-    total = sum(
+-        len(case.terminal_session_ids) + (0 if name in plan.paired_tests else len(case.learning_session_ids))
+-        for name, case, _ in scheduled
+-    )
+-
+-    slots = asyncio.Semaphore(concurrency)
+-    paired_workers = []
+-
+-    def launch_paired(job, row):
+-        if inspection is not None and inspection["status"] == "pending":
+-            return
+-        for target, test in dependents.pop(job, []):
+-            test["learning_source"] = {
+-                "method": row["method"], "directory": row["directory"], "version": row["frozen_version"],
+-                "workspace": row["workspace"], "frozen_prefix": True,
+-            }
+-            paired_workers.append(asyncio.create_task(execute(target, test)))
++    queue = iter((job, row) for job, row in zip(scheduled, rows, strict=True) if row["status"] == "queued")
++    total = sum(len(case.learning_session_ids) + len(case.terminal_session_ids) for _, case, _ in scheduled)
+ 
+     def notify(event):
+-        done = sum(max(0, len(r["completed"]) - r.get("reused_learning", 0)) for r in rows)
+-        progress({**event, "total_sessions": total, "completed_sessions": done})
++        progress({**event, "total_sessions": total, "completed_sessions": sum(len(r["completed"]) for r in rows)})
+ 
+     async def execute(job, row) -> None:
+         name, case, _ = job
+-        recover = manifest.get("auto_recover", False)
+-        fresh = deepcopy({k: v for k, v in row.items() if k not in ("attempts", "recovery")}) if recover else None
+-        while True:
+-            log = Journal(root, row, notify if progress is not None else None, tuple(secrets), auto_recover=recover)
+-            if experiment.parallel_tests:
+-                async with ParallelTests(slots, lambda source: launch_paired(job, source)) as batch:
+-                    await _execute(experiment, plan.methods[name], case, log, batch)
+-            else:
+-                await _execute(experiment, plan.methods[name], case, log)
+-            again = recover and recovery.retry_session(log)
+-            write_json(root / "run.json", manifest)
+-            if recover and row.get("recovery"):
+-                log.stage = "recovery_" + row["recovery"]["status"]
+-                log.notify()
+-            if not again:
+-                return
+-            await asyncio.sleep(recovery.RESTART_DELAYS[row["recovery"]["count"] - 1])
+-            previous = row.copy()
+-            row.clear()
+-            row.update(deepcopy(fresh), recovery=previous["recovery"].copy())
+-            row["recovery"]["status"] = "resuming"
+-            checkpoint.new_attempt(root, row, previous)
+-            write_json(root / "run.json", manifest)
++        log = Journal(root, row, notify if progress is not None else None, tuple(secrets))
++        await _execute(experiment, plan.methods[name], case, log)
++        write_json(root / "run.json", manifest)
+ 
+     async def worker() -> None:
+         for job, row in queue:
+-            if row["status"] == "queued":
+-                await execute(job, row)
+-            if experiment.parallel_tests:
+-                if row["status"] == "completed":
+-                    launch_paired(job, row)
+-                continue
+-            if row["status"] == "completed":
+-                for target, test in dependents.get(job, []):
+-                    test["learning_source"] = {
+-                        "method": row["method"], "directory": row["directory"], "version": row["frozen_version"],
+-                        "workspace": row["workspace"],
+-                    }
+-                    await execute(target, test)
++            await execute(job, row)
+ 
+     workers = []
+     status = "failed"
+     try:
+         if after_first is not None:
+             if rows[0]["status"] == "queued":
+-                await execute(scheduled[0], rows[0])
++                await execute(*next(queue))
+             if rows[0]["status"] != "completed":
+                 inspection["status"] = "first_failed"
+             else:
+@@ -250,7 +183,6 @@ async def _schedule(root, manifest, scheduled, experiment, plan, secrets, progre
+             workers = [asyncio.create_task(worker()) for _ in range(min(concurrency, remaining))]
+             if workers:
+                 await asyncio.gather(*workers)
+-            await asyncio.gather(*paired_workers)
+             if all(row["status"] == "completed" for row in rows):
+                 status = "completed"
+     except BaseException as exc:
+@@ -258,10 +190,10 @@ async def _schedule(root, manifest, scheduled, experiment, plan, secrets, progre
+             status = "cancelled"
+             if inspection is not None and inspection["status"] == "pending":
+                 inspection["status"] = "cancelled"
+-        for task in (*workers, *paired_workers):
++        for task in workers:
+             if not task.done():
+                 task.cancel()
+-        await asyncio.gather(*workers, *paired_workers, return_exceptions=True)
++        await asyncio.gather(*workers, return_exceptions=True)
+         raise
+     finally:
+         for row in rows:
+diff --git base/dreamskill_eval/supervisor.py base/dreamskill_eval/supervisor.py
+deleted file mode 100644
+index 3e2cec6..0000000
+--- base/dreamskill_eval/supervisor.py
++++ /dev/null
+@@ -1,78 +0,0 @@
+-"""Supervise a CLI worker on the same machine without taking its run-directory lock."""
+-
+-from __future__ import annotations
+-
+-import json
+-import multiprocessing
+-from pathlib import Path
+-import signal
+-import sys
+-from threading import Event
+-
+-from eval.dataset import read_json
+-
+-from .recovery import RESTART_DELAYS
+-
+-
+-def _worker(args, channel):
+-    from .cli import _execute
+-
+-    args.worker_channel = channel
+-    code = _execute(args)
+-    channel.send(("exit", code))
+-    channel.close()
+-    raise SystemExit(code)
+-
+-
+-def supervise(args) -> int:
+-    """Wait for definite worker exit. Never race a slow model or relaunch a cancelled run."""
+-    ctx = multiprocessing.get_context("spawn")
+-    worker = None
+-    stopping = Event()
+-
+-    def stop(signum, frame):
+-        stopping.set()
+-        if worker is not None and worker.pid is not None and worker.is_alive():
+-            worker.terminate()
+-
+-    originals = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
+-    try:
+-        for index in range(len(RESTART_DELAYS) + 1):
+-            if stopping.is_set():
+-                return 130
+-            receive, send = ctx.Pipe(duplex=False)
+-            worker = ctx.Process(target=_worker, args=(args, send))
+-            worker.start()
+-            send.close()
+-            if stopping.is_set():
+-                worker.terminate()
+-            root = None
+-            with receive:
+-                while True:
+-                    try:
+-                        kind, value = receive.recv()
+-                    except EOFError:
+-                        break
+-                    if kind == "exit":
+-                        worker.join()
+-                        return 130 if stopping.is_set() else value
+-                    root = Path(value)
+-            worker.join()
+-            if stopping.is_set() or worker.exitcode in (130, -signal.SIGTERM, -signal.SIGINT):
+-                return 130
+-            if root is None or index == len(RESTART_DELAYS):
+-                break
+-            manifest = read_json(root / "run.json")
+-            if not manifest.get("auto_recover") or manifest["status"] != "running":
+-                break
+-            args.resume = root
+-            print(json.dumps({
+-                "stage": "worker_exited", "exitcode": worker.exitcode, "restart": index + 1,
+-                "run_dir": str(root), "delay_seconds": RESTART_DELAYS[index],
+-            }), file=sys.stderr, flush=True)
+-            stopping.wait(RESTART_DELAYS[index])
+-        print(json.dumps({"ok": False, "status": "worker_exit_requires_review"}), file=sys.stderr)
+-        return 1
+-    finally:
+-        for sig, handler in originals.items():
+-            signal.signal(sig, handler)
+diff --git base/dreamskill_eval/trajectory.py 846164be69be/dreamskill_eval/trajectory.py
+index 375c489..ec54fb6 100644
+--- base/dreamskill_eval/trajectory.py
++++ 846164be69be/dreamskill_eval/trajectory.py
+@@ -10,7 +10,7 @@ from weakref import WeakValueDictionary
+ 
+ from eval import AssistantReply, EvalEnv, SessionEnd, TurnInput
+ 
+-from .checkpoint import paired_checkpoint, previous_checkpoint, restore_journals, save_checkpoint
++from .checkpoint import previous_checkpoint, restore_journals, save_checkpoint
+ from .discovery import CheckedMethod
+ from .evidence import Journal, ProtocolError
+ from .method import Receipt, Resources
+@@ -34,11 +34,9 @@ class Trajectory:
+         self.models = models
+         self.log = log
+         self.saved = previous_checkpoint(log)
+-        self.paired = paired_checkpoint(log) if not self.saved else None
+-        origin = self.saved or self.paired
+         self.resources = Resources(
+-            models.method, workspace_root=log.root / "workspaces", record=lambda data: log.active.get().decision(data),
+-            person_ref=origin[1]["person_ref"] if origin else None,
++            models.method, workspace_root=log.root / "workspaces", record=log.decision,
++            person_ref=self.saved[1]["person_ref"] if self.saved else None,
+         )
+         log.row["workspace"] = self.resources.workspace.relative_to(log.root).as_posix()
+         self.learner = None
+@@ -152,6 +150,10 @@ class Trajectory:
+             with self._scope("close_session", update=True):
+                 _require_none("aclose", await session.aclose())
+         self._verify_state()
++        log.row["completed"].append(raw.session_id)
++        save_checkpoint(self)
++        log.stage = "session_completed"
++        log.notify()
+ 
+     async def _phase(self, owner: Any, planned: tuple[str, ...]) -> None:
+         log = self.log
+@@ -165,15 +167,11 @@ class Trajectory:
+                 raise ProtocolError("environment session differs from the checked plan")
+             log.row["unexecuted"].pop(0)
+             await self._session(raw, owner)
+-            log.row["completed"].append(raw.session_id)
+-            save_checkpoint(self)
+-            log.stage = "session_completed"
+-            log.notify()
+         log.stage, log.session_id, log.turn = "next_session", None, None
+         if await self.env.next_session(phase=log.phase) is not None:
+             raise ProtocolError("environment supplied a session outside the checked plan")
+ 
+-    async def run(self, method: CheckedMethod, case: CheckedCase, parallel=None) -> None:
++    async def run(self, method: CheckedMethod, case: CheckedCase) -> None:
+         """Run all learning, settle pending work, then open each terminal independently."""
+         log = self.log
+         try:
+@@ -187,7 +185,7 @@ class Trajectory:
+             if self.saved:
+                 directory, data = self.saved
+                 log.stage = "restore"
+-                self.env.restore_sessions(directory / data.get("environment", "environment"), data["completed"])
++                self.env.restore_sessions(directory / "environment", data["completed"])
+                 self.learner.restore(data["state"], log.root / data["workspace"])
+                 self.version, self.pending = data["version"], data["pending"]
+                 self._verify_state()
+@@ -198,17 +196,6 @@ class Trajectory:
+                 log.notify()
+             else:
+                 log.version(version=self.version, person_ref=self.resources.person_ref)
+-                if self.paired:
+-                    directory, data = self.paired
+-                    log.stage = "restore_learning"
+-                    self.env.restore_sessions(directory / data.get("environment", "environment"), case.learning_session_ids)
+-                    self.learner.restore(data["state"], log.root / data["workspace"], from_full=True)
+-                    self.version = data["version"]
+-                    self._verify_state()
+-                    log.row["completed"] = list(case.learning_session_ids)
+-                    del log.row["unexecuted"][:len(case.learning_session_ids)]
+-                    log.version(version=self.version, learning_source=log.row["learning_source"])
+-                    log.notify()
+             await self._phase(self.learner, case.learning_session_ids)
+             self._verify_state()
+             if self.pending:
+@@ -227,13 +214,8 @@ class Trajectory:
+                 log.row["frozen_version"] = log.public(self.version)
+                 log.version(version=self.version)
+                 save_checkpoint(self)
+-            elif self.saved and (parallel or not log.row["unexecuted"]):
+-                save_checkpoint(self)
+             log.phase = "terminal"
+-            if parallel is None:
+-                await self._phase(self.frozen, case.terminal_session_ids)
+-            else:
+-                await parallel.run(self, case)
++            await self._phase(self.frozen, case.terminal_session_ids)
+             self._verify_state()
+         except BaseException as exc:
+             log.fail(exc)

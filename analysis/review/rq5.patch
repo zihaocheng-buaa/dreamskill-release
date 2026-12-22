@@ -1,0 +1,183 @@
+--- /dev/null
++++ b/inputs.py
+@@ -0,0 +1,180 @@
++"""Fixed, paired samples from sealed runs. No prompt, user card or rubric is exported."""
++import asyncio
++import hashlib
++import json
++from collections import Counter,defaultdict
++from pathlib import Path
++from functools import lru_cache
++import sys,random
++from eval.recorder import load_saved_run, RUN_FORMAT_V3
++from eval.dataset import load_selected_dataset,read_json
++from eval.simulator import UserSimulator
++from eval._simulator_helpers import RubricCheckDecision,should_stop_turn
++from eval._score_session import _score_one_session
++from dreamskill_eval import Experiment
++from dreamskill_eval.models_evidence import _digest
++from eval.scoring_report import _count_by_category
++
++HERE=Path(__file__).resolve().parent
++RUN=HERE.parent/'l123-paired30-h20-20261220-1450-pQSBfZ'
++S=Experiment.load(RUN/'full/deepseek/batch-01/run.yaml')
++AGENTS=('dreamskill','skillnet_dsh','full_history','current_session')
++EFFORTS=('high','medium','low')
++SEED=202612201520
++def save(f,v):
++    tmp=f.with_suffix(f.suffix+'.part')
++    tmp.write_text(json.dumps(v,ensure_ascii=False,allow_nan=False,separators=(',',':'))+'\n')
++    tmp.replace(f)
++def sha(f):
++    with f.open('rb') as h:return hashlib.file_digest(h,'sha256').hexdigest()
++def paths():
++    out={}
++    for r in read_json(RUN/'full/history/offline/inventory.json'):
++        if r['method'] not in AGENTS:continue
++        assert r['model']=='deepseek' and r['judge']=='high'
++        out[int(r['level']),r['user'],r['method']]=(RUN/r['directory']).resolve()
++    main,=(RUN/'full/deepseek/batch-01/runs').glob('run-*')
++    for row in read_json(main/'run.json')['trajectories']:
++        if row['method'] not in AGENTS:continue
++        assert row['status']=='completed'
++        out[3,row['user_id'],row['method']]=main/row['directory']
++    assert len(out)==120
++    return out
++
++def plan():
++    dirs=paths()
++    rng=random.Random(SEED)
++    rows=[]
++    for level in (1,2,3):
++        for idx,uid in enumerate(sorted({u for l,u,m in dirs if l==level})):
++            selected={}
++            for pos,m in enumerate(AGENTS):
++                d=dirs[level,uid,m];manifest=read_json(d/'environment/run.json')
++                assert manifest['run_status']=='completed' and manifest['judge_config'] is None
++                for phase in ('terminal','learning'):
++                    ordered=manifest['plan'][uid][phase+'_session_ids']
++                    if not pos:
++                        selected[phase]=rng.sample(ordered,2)
++                    for slot,sid in enumerate(selected[phase]):
++                        assert sid in ordered
++                        if phase=='learning' and (2*idx+slot)%4!=pos:continue
++                        name=f'{level}-{idx:02d}-{phase[0]}{slot}-{m}'
++                        rows.append(dict(name=name,level=level,person=f'{level}-{idx:02d}',slot=slot,method=m,phase=phase,
++                                         uid=uid,sid=sid,src=str(d),source_sha=sha(d/'environment/run.json')))
++    assert len(rows)==300
++    return rows
++
++@lru_cache(maxsize=3)
++def bundle(level,uid):
++    obj,=load_selected_dataset(S.dataset_dir/f'L{level}',level=level,user_ids=[uid],verify_tool_backends=False)
++    return obj
++@lru_cache(maxsize=2)
++def sealed(src):
++    d=Path(src)
++    manifest,saved=load_saved_run(d/'environment')
++    logs=defaultdict(list)
++    for line in (d/'calls.jsonl').open('rb'):
++        c=json.loads(line)
++        if c['role']=='rubric_check':logs[c['session_id'],c['turn']].append(c)
++    return manifest,{x.session_id:x for items in saved.values() for x in items},logs
++
++class Captured(Exception):pass
++class Capture:
++    async def call_structured(self,system,body,output,validate,**opts):
++        self.args=(system,body,output,validate)
++        self.inject=opts['inject_validation_error']
++        raise Captured()
++class Isolated(UserSimulator):
++    def __init__(self,level,cap):
++        self.level=level
++        self._rubric_client=cap
++
++def reference_body(args,effort):
++    system,body,schema,_=args
++    return dict(model=S.models.rubric_check.model,
++                messages=[dict(role='system',content=system),dict(role='user',content=body)],
++                response_format=dict(type='json_schema',json_schema=dict(name=schema.__name__,strict=True,schema=schema.model_json_schema())),
++                max_tokens=65536,temperature=1.0,reasoning_effort=effort)
++def decision_stats(decision,level,phase,st,types):
++    ids=list(types)
++    assert [x.item_id for x in decision.item_checks]==ids
++    return dict(stop=should_stop_turn(decision,level=level,phase=phase,latched_gate_ids=set(st.permanent_failed_ids)),
++           selection=None if decision.selected_item_id is None else ids.index(decision.selected_item_id),
++           withdrawn=bool(decision.misused_withdrawn_facts),
++           marks=[{'pass':1,'fail':0,'not_applicable':-1}[x.status] for x in decision.item_checks],
++           cats=['t' if x=='task' else 'p' for x in types.values()])
++def check(a,note):
++    if not a:raise ValueError(note)
++async def prepare(row):
++    lev,uid,sid,src=[row[k] for k in ('level','uid','sid','src')]
++    assert sha(Path(src)/'environment/run.json')==row['source_sha']
++    manifest,saved,calls=sealed(src)
++    task=bundle(lev,uid)
++    pub=next(z for z in getattr(task.public,row['phase']+'_sessions') if z.session_id==sid)
++    session=saved[sid]
++    assert session.phase==pub.phase==row['phase']
++    rubric=task.rubrics[sid]
++    types={it.item_id:it.category for it in rubric.rubric_items}
++    result=[]
++    for turn,st in enumerate(session.simulator_turns,1):
++        assert st.status=='succeeded' and st.turn==turn and st.rubric_check
++        state=session.simulator_turns[:turn-1]
++        history=[rec.approval for rec in state if rec.approval]
++        if state and state[-1].permanent_failed_ids:
++            history.append({'permanent_failed_ids':state[-1].permanent_failed_ids})
++        capture=Capture()
++        try:
++            await Isolated(lev,capture).react(pub_session=pub,card=task.user_cards[sid],rubric=rubric,
++                messages=session.messages[:2*turn],turn_index=turn,max_turns=session.max_turns,
++                corrected_item_ids={q.rubric_check['selected_item_id'] for q in state if q.reply_generation and q.rubric_check and q.rubric_check.get('selected_item_id')},
++                tool_trace=[a for a in session.tool_trace if a.turn_index<=turn],business_records=st.business_records or None,approval_history=history)
++        except Captured:pass
++        else:raise RuntimeError('missing check')
++        prompt,payload,model,validate=capture.args
++        check(prompt==st.judge_prompt,'prompt_mismatch')
++        check(payload==st.judge_payload,'payload_mismatch')
++        expected=_digest(reference_body(capture.args,'high'))
++        eligible=calls[sid,turn]
++        firsts=[j for j,x in enumerate(eligible) if x['attempt']==1 and x['request'].get('sha256')==expected]
++        check(bool(firsts),'request_mismatch')
++        past=eligible[firsts[-1]:]
++        check(past[-1]['status']=='succeeded' and past[-1]['attempt']==len(past),'costs_unavailable')
++        validate(model.model_validate(st.judge_output))
++        orig=RubricCheckDecision.model_validate(st.rubric_check)
++        d=decision_stats(orig,lev,row['phase'],st,types)
++        result.append(dict(ref=d,cap=capture,prior=past,record=st,types=types,hashes={k:_digest(reference_body(capture.args,k)) for k in EFFORTS}))
++    assert result and len(result)==session.turns-getattr(session,'virtual_turns',0)
++    old=await _score_one_session(session,rubric,None,level=lev,legacy=manifest.format_version==RUN_FORMAT_V3)
++    assert old.turn1_score_status==old.final_score_status=='scored'
++    assert [x.status for x in old.turn1_grades]==[x['status'] for x in session.simulator_turns[0].rubric_check['item_checks']]
++    return result,session,rubric,manifest.format_version==RUN_FORMAT_V3,old
++async def preflight():
++    assert __debug__
++    records=plan()
++    path=HERE/'sample.json'
++    if path.exists():assert read_json(path)==records
++    else:save(path,records)
++    stat=Counter();errors=Counter();detail=[];examples={};total=Counter()
++    for row in records:
++        name=row['name']
++        try:
++            result,s,r,_,old=await prepare(row)
++            for i,t in enumerate(result):
++                stat[row['level'],row['phase']]+=1
++                for c in t['prior']:
++                    total['sent']+=1
++                    total['in']+=c['usage']['input_tokens'];total['out']+=c['usage']['output_tokens']
++                    total['hit']+=c['cached_input_tokens'] or 0
++                detail.append(dict(name=name,turn=i+1,hashes=t['hashes']))
++        except Exception as exc:
++            import traceback
++            label=(type(exc).__name__,traceback.extract_tb(exc.__traceback__)[-1].lineno)
++            if str(exc) in ('prompt_mismatch','payload_mismatch','request_mismatch','costs_unavailable'):label+=str(exc),
++            errors[row['level'],row['phase'],label]+=1
++            examples.setdefault(label,name)
++    print('by level and phase',stat,'original usage',total,flush=True)
++    print('issues',errors,'one identifier per issue',examples,flush=True)
++    if errors:raise SystemExit(2)
++    save(HERE/'signed.json',dict(sample_sha=sha(path),entries=detail))
++if __name__=='__main__':asyncio.run(preflight())
++

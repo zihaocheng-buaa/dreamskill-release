@@ -1,0 +1,19 @@
+dataset: DreamSkill-150-r1
+cases: flash-15
+repeats: 1
+models:
+  method: {model: deepseek-v4.1-flash-1017, thinking: false, temperature: 0.0}
+  simulator: {model: deepseek-v4.1-flash-1017, thinking: false, temperature: 0.0}
+  rubric_check_reasoning_effort: high
+  rubric_check_max_tokens: 65536
+methods:
+  current_session: {}
+  full_history: {max_history_chars: 32768}
+  naive_rag: {}
+  agentic_rag: {}
+  a_mem: {on_invalid_evolution: store_unevolved}
+  mem0: {}
+  autoskill: {}
+  skillopt_sleep: {}
+  skillnet_dsh: {source: trajectory, on_invalid_metadata: skip}
+  dreamskill: {}

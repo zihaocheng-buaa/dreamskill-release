@@ -1,0 +1,17 @@
+{
+  "dataset": "DreamSkill-150-r3",
+  "source": "workspace/l123-paired30-h20-20261220-1450-pQSBfZ",
+  "engine": "deepseek",
+  "config_sha256": "e6aeaef8cef2bd4e108c3e641514a3699fb8906040be6d7362c38e1598133555",
+  "history_sha256": "a66d40172dad8e5d6444ed6e43788f200f09a1bed176b0f294873eed55b558fe",
+  "snapshot_sha256": "af382df1b36d36235c5922f6b4f87dbfbff0bfabe432a32eb73ccf9d0c7d80b7",
+  "seed": "6548716142996911021",
+  "groups": ["A", "B"],
+  "methods": [
+    "full_history",
+    "naive_rag",
+    "mem0",
+    "skillnet_dsh",
+    "dreamskill"
+  ]
+}

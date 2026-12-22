@@ -1,0 +1,17 @@
+mem0ai==1.0.0
+skillnet-ai==0.1.5
+numpy
+sentence-transformers==6.3.0
+scikit-learn
+torch==2.15.0
+transformers==5.27.1
+nltk
+rank-bm25==0.2.2
+litellm==1.113.5
+openai>=1.90.0
+pyyaml>=6.0
+openpyxl>=3.1.0
+azure-identity>=1.15.0
+azure-core>=1.30.0
+httpx>=0.27.0
+tiktoken==0.14.0

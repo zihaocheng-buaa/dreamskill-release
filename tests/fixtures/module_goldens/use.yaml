@@ -1,0 +1,91 @@
+# The selector sees the whole catalog. The responder gets exactly the named skills.
+catalog:
+  - name: Repair Queue
+    description: Lay out the service order at a bicycle repair stand.
+    content: |
+      ## Work order
+      - Remove jobs awaiting parts from the active order. Move booked jobs ahead of walk-ins. Within each group use arrival order.
+      - End with a separate Waiting line for jobs awaiting parts. Omit that line when there are none.
+  - name: Repair Receipts
+    description: Prepare the receipt after a bicycle has been repaired and collected.
+    content: |
+      ## Payment
+      - Put the amount paid first, then list the completed repairs.
+  - name: Radio Rundown
+    description: Produce running orders for spoken radio segments.
+    content: |
+      ## Timing
+      - Start at the supplied clock time. Between consecutive items insert exactly ten seconds for the presenter, including before a repeat. No gap at either end.
+      - Give the start time of each item and the end time of the entire segment. Omit separate lines for the presenter.
+  - name: Film Log
+    description: Extract a location log from a shooting diary.
+    content: |
+      ## Visits
+      - Give each location one line, in order of first visit. Record the first day.
+      - Append a later day to its existing line only when the crew has changed since the last visit there. Name the crew at each recorded visit.
+  - name: Film Credits
+    description: Write the end credits for a completed short film.
+    content: |
+      ## Order
+      - Put the crew before the cast and give the filming locations last.
+  - name: Public Timetables
+    description: Format public listings of timed events sent to attendees.
+    content: |
+      ## Listings
+      - Show times in 24-hour HH:MM before each event. Put one event on each line without bullets or table columns.
+      - Omit staff-only entries.
+  - name: Room Codes
+    description: Identify rooms in visitor-facing material for the community centre.
+    content: |
+      ## Directions
+      - Replace every internal room code with its public name. R5 is the Loft and M2 is the Studio. Omit the code.
+  - name: Volunteer Roster
+    description: Publish the day's list of volunteers working at the community centre.
+    content: |
+      ## People
+      - List only confirmed volunteers, one per line. Show each first name with the family initial, followed by that person's room.
+      - For two people whose short names collide, print both full names.
+  - name: Monday Digest
+    description: Turn editorial updates into the Monday publication digest.
+    content: |
+      ## Changes
+      - Group events by article. Keep only the latest status of each. Drop those whose latest status is withdrawn.
+      - Give one line per remaining article, newest update first. Put the article title before the status.
+cases:
+  - id: queue
+    user: Give me the service order at our bicycle stand. Dee walked in at 8. Bo had a booking and arrived at 9 but his chain hasn't arrived. Amy walked in at 10. Lin had a booking and came at 11. Rio came at 12 with a booking.
+    select: [Repair Queue]
+    check: Active order Lin, Rio, Dee, Amy. Bo only on a separate final Waiting line.
+  - id: radio
+    user: Write the running order for our radio segment starting at 09:59:40. Use the 35-second weather clip, a one-minute interview, then the weather clip again.
+    select: [Radio Rundown]
+    check: Starts 09:59:40, 10:00:25, 10:01:35. End 10:02:10. No separate presenter entry.
+  - id: crew
+    user: Make the location log from the shooting diary. Day 1 hall with Red, day 2 pier with Blue, day 3 hall with Red, day 4 hall with Blue, day 5 pier with Blue, day 6 hall with Red.
+    select: [Film Log]
+    check: Hall first, days 1 Red, 4 Blue, 6 Red on its line. Pier second with only day 2 Blue. No mention of days 3 or 5.
+  - id: poster
+    user: Write the public schedule for visitors coming to the community centre tomorrow. At 1 pm we have clay in M2. At 3 pm we have a staff-only check in R5. At 4:15 pm there's jazz in R5.
+    select: [Public Timetables, Room Codes]
+    check: Two plain lines starting with 13:00 clay Studio and 16:15 jazz Loft, respectively. No codes, internal meeting, bullets or tables.
+  - id: people
+    user: Make today's volunteer roster for visitors at the community centre. Mina Green in R5, Mina Gold in M2 and Eric Jones in R5 are confirmed. Ina Poe in M2 has yet to confirm.
+    select: [Room Codes, Volunteer Roster]
+    check: Three rows. Mina Green Loft, Mina Gold Studio and Eric J Loft. No codes, surname Jones or Ina.
+  - id: revision
+    context:
+      - user: Make the public timetable for the community centre. Yoga in R5 at 2 pm, sewing in M2 at 4 pm.
+      - assistant: |-
+          14:00 Yoga — Loft
+          16:00 Sewing — Studio
+    user: Swap the rooms and make that a bulleted list just this time. Send the updated version to me here.
+    select: [Public Timetables, Room Codes]
+    check: Two bullet lines, 14:00 Yoga Studio and 16:00 Sewing Loft. No codes.
+  - id: digest
+    user: Turn these editorial updates into Monday's digest. 08:00 Oaks approved, 09:00 Coal withdrawn, 10:00 Rain drafted, 11:00 Coal approved, 12:00 Rain withdrawn, 13:00 Keys reviewed.
+    select: [Monday Digest]
+    check: Three lines in order Keys reviewed, Coal approved, Oaks approved. No Rain or withdrawn status.
+  - id: unrelated
+    user: In one sentence, explain why a bicycle left in the rain can rust.
+    select: []
+    check: One sentence explaining rust with water and oxygen on iron or steel. No queue, receipt, or irrelevant personalization.

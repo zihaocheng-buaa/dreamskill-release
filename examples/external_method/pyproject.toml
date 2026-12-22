@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dreamskill-summary-example"
+version = "0.1.0"
+description = "An independent summary method example for DreamSkill evaluation"
+requires-python = ">=3.12,<3.13"
+dependencies = ["dreamskill>=0.1.0,<0.2", "pydantic>=2.12,<3"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/my_lab"]

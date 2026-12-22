@@ -1,0 +1,74 @@
+{
+  "user_id": "671",
+  "rubrics": [
+    {
+      "session_id": "pm2:671:s01",
+      "session_kind": "teach_or_evolve",
+      "rubric_items": [
+        {
+          "item_id": "t1",
+          "category": "task",
+          "requirement": "Suggest an afternoon plan.",
+          "source_session_ids": [],
+          "applies_when": null
+        },
+        {
+          "item_id": "t2",
+          "category": "task",
+          "requirement": "Explain the choices.",
+          "source_session_ids": [],
+          "applies_when": null
+        }
+      ],
+      "active_facts": []
+    },
+    {
+      "session_id": "pm2:671:t01",
+      "session_kind": "reuse",
+      "rubric_items": [
+        {
+          "item_id": "t1",
+          "category": "task",
+          "requirement": "Choose a festival activity.",
+          "source_session_ids": [],
+          "applies_when": null
+        },
+        {
+          "item_id": "p1",
+          "category": "personalization",
+          "requirement": "Take this preference into account. The user wants to attend the concert.",
+          "source_session_ids": [
+            "pm2:671:s01"
+          ],
+          "applies_when": null
+        }
+      ],
+      "active_facts": [
+        "The user wants to attend the concert."
+      ]
+    },
+    {
+      "session_id": "pm2:671:t02",
+      "session_kind": "reuse",
+      "rubric_items": [
+        {
+          "item_id": "t1",
+          "category": "task",
+          "requirement": "Suggest two supplies.",
+          "source_session_ids": [],
+          "applies_when": null
+        },
+        {
+          "item_id": "t2",
+          "category": "task",
+          "requirement": "Explain the choices.",
+          "source_session_ids": [],
+          "applies_when": null
+        }
+      ],
+      "active_facts": [
+        "The user wants to attend the concert."
+      ]
+    }
+  ]
+}

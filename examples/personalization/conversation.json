@@ -1,0 +1,9 @@
+{
+  "conversation_id": "weekly-report-example",
+  "messages": [
+    {"role": "user", "content": "给主管整理本周进展：完成日志检索优化，查询时间从900ms降至350ms；告警文档还未完成。"},
+    {"role": "assistant", "content": "本周做了日志检索优化，相关工作正在推进。"},
+    {"role": "user", "content": "以后给主管的周报请简短，并保留关键数字。"},
+    {"role": "assistant", "content": "收到，以后保留关键数字并简短表达。"}
+  ]
+}

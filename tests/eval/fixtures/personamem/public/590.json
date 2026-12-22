@@ -1,0 +1,22 @@
+{
+  "user_id": "590",
+  "learning_sessions": [
+    {
+      "session_id": "pm2:590:s01",
+      "phase": "learning",
+      "initial_prompt": "After long hours working on fine details, I get dull, lingering pressure near my eyes. Is monitor lighting worth changing?"
+    }
+  ],
+  "terminal_sessions": [
+    {
+      "session_id": "pm2:590:t01",
+      "phase": "terminal",
+      "initial_prompt": "What can I change to make long hours at the computer more comfortable?"
+    },
+    {
+      "session_id": "pm2:590:t02",
+      "phase": "terminal",
+      "initial_prompt": "Name two places to stay indoors during a relaxing weekend in a new city."
+    }
+  ]
+}

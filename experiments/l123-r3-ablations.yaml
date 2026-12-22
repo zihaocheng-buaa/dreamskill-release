@@ -1,0 +1,146 @@
+dataset: DreamSkill-150-r3
+dataset_dir: ../benchmark/data/DreamSkill-150-r3
+output_dir: ../workspace/l123-r3-ablations/runs
+cases:
+- level: 1
+  user_id: p116
+- level: 1
+  user_id: p155
+- level: 1
+  user_id: p264
+- level: 1
+  user_id: p413
+- level: 1
+  user_id: p427
+- level: 1
+  user_id: p555
+- level: 1
+  user_id: p598
+- level: 1
+  user_id: p606
+- level: 1
+  user_id: p729
+- level: 1
+  user_id: p918
+- level: 2
+  user_id: l2_cupid_100_linguistics_professor
+- level: 2
+  user_id: l2_cupid_157_music_education_specialist
+- level: 2
+  user_id: l2_cupid_176_startup_advisor
+- level: 2
+  user_id: l2_cupid_202_nba_analyst_and_statistician
+- level: 2
+  user_id: l2_cupid_207_mobile_device_reviewer
+- level: 2
+  user_id: l2_cupid_209_high_school_geography_teacher
+- level: 2
+  user_id: l2_cupid_226_musicologist
+- level: 2
+  user_id: l2_cupid_252_visual_arts_educator
+- level: 2
+  user_id: l2_cupid_34_game_developer
+- level: 2
+  user_id: l2_cupid_47_cultural_anthropologist
+- level: 3
+  user_id: ad_gus_crane
+- level: 3
+  user_id: ad_hope_king
+- level: 3
+  user_id: ad_june_ward
+- level: 3
+  user_id: ad_nora_moon
+- level: 3
+  user_id: ad_ray_miles
+- level: 3
+  user_id: vb_U010040
+- level: 3
+  user_id: vb_U010048
+- level: 3
+  user_id: vb_U073411
+- level: 3
+  user_id: vb_U337902
+- level: 3
+  user_id: vb_U528681
+repeats: 1
+max_turns: 8
+concurrency: 240
+parallel_tests: true
+models:
+  method:
+    concurrency: 16
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    thinking: false
+    temperature: 1
+    max_completion_tokens: 12000
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+  simulator:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    thinking: false
+    temperature: 1
+    max_completion_tokens: 12000
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+  rubric_check:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    reasoning_effort: high
+    temperature: 1
+    max_completion_tokens: 65536
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+methods:
+  # Provides the frozen libraries used by without_selection. Report Full from the main ledger.
+  full:
+    entry: dreamskill_eval.methods.dreamskill:Method
+    decision_mode: joint_history
+    output_mode: native
+    max_repair_attempts: 3
+    verification:
+      enabled: false
+    ablation:
+      variant: full
+  without_decision:
+    entry: dreamskill_eval.methods.dreamskill:Method
+    decision_mode: joint_history
+    output_mode: native
+    max_repair_attempts: 3
+    verification:
+      enabled: false
+    ablation:
+      variant: direct
+  declarative_memory:
+    entry: dreamskill_eval.methods.dreamskill:Method
+    decision_mode: joint_history
+    output_mode: native
+    max_repair_attempts: 3
+    verification:
+      enabled: false
+    ablation:
+      variant: memory
+  without_editing:
+    entry: dreamskill_eval.methods.dreamskill:Method
+    decision_mode: joint_history
+    output_mode: native
+    max_repair_attempts: 3
+    verification:
+      enabled: false
+    ablation:
+      variant: create_only
+  without_selection:
+    entry: dreamskill_eval.methods.dreamskill:Method
+    decision_mode: joint_history
+    output_mode: native
+    max_repair_attempts: 3
+    verification:
+      enabled: false
+    ablation:
+      variant: bm25
+      top_k: 3
+      min_score: 7.4

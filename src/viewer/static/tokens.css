@@ -1,0 +1,107 @@
+:root {
+  --lab-canvas: #f6f4ef;
+  --lab-sheet: #ffffff;
+  --lab-elevated: #fdfcf9;
+  --lab-inset: #eeebe4;
+  --lab-control: #f1eee7;
+  --lab-border: rgba(23, 24, 28, 0.10);
+  --lab-border-strong: rgba(23, 24, 28, 0.18);
+  --lab-shadow: 0 1px 2px rgba(15, 17, 22, 0.04), 0 0 0 1px var(--lab-border);
+
+  --ink-primary: #17181c;
+  --ink-secondary: #434752;
+  --ink-tertiary: #6a707e;
+  --ink-muted: #8b91a0;
+
+  --pa-ink: #1d5fa7;
+  --pa-tint: rgba(29, 95, 167, 0.075);
+  --pa-border: rgba(29, 95, 167, 0.28);
+
+  --user-ink: #a85513;
+  --user-tint: rgba(168, 85, 19, 0.075);
+  --user-border: rgba(168, 85, 19, 0.28);
+
+  --verdict-pass: #16794b;
+  --verdict-pass-bg: rgba(22, 121, 75, 0.09);
+  --verdict-fail: #c8332b;
+  --verdict-fail-bg: rgba(200, 51, 43, 0.09);
+  --verdict-warn: #a66308;
+  --verdict-warn-bg: rgba(166, 99, 8, 0.10);
+  --verdict-na: #6a707e;
+  --verdict-na-bg: rgba(106, 112, 126, 0.10);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --lab-canvas: #111318;
+    --lab-sheet: #181b22;
+    --lab-elevated: #1e222b;
+    --lab-inset: #13161c;
+    --lab-control: #13161c;
+    --lab-border: rgba(255, 255, 255, 0.09);
+    --lab-border-strong: rgba(255, 255, 255, 0.18);
+    --lab-shadow: 0 0 0 1px var(--lab-border);
+
+    --ink-primary: #f0f2f6;
+    --ink-secondary: #b7becb;
+    --ink-tertiary: #848d9e;
+    --ink-muted: #61697a;
+
+    --pa-ink: #6cb0f5;
+    --pa-tint: rgba(108, 176, 245, 0.11);
+    --pa-border: rgba(108, 176, 245, 0.30);
+
+    --user-ink: #e8a25d;
+    --user-tint: rgba(232, 162, 93, 0.10);
+    --user-border: rgba(232, 162, 93, 0.30);
+
+    --verdict-pass: #47c587;
+    --verdict-pass-bg: rgba(71, 197, 135, 0.13);
+    --verdict-fail: #f07168;
+    --verdict-fail-bg: rgba(240, 113, 104, 0.13);
+    --verdict-warn: #e5a946;
+    --verdict-warn-bg: rgba(229, 169, 70, 0.14);
+    --verdict-na: #8e97a8;
+    --verdict-na-bg: rgba(142, 151, 168, 0.14);
+  }
+}
+
+:root[data-theme="dark"] {
+  --lab-canvas: #111318;
+  --lab-sheet: #181b22;
+  --lab-elevated: #1e222b;
+  --lab-inset: #13161c;
+  --lab-control: #13161c;
+  --lab-border: rgba(255, 255, 255, 0.09);
+  --lab-border-strong: rgba(255, 255, 255, 0.18);
+  --lab-shadow: 0 0 0 1px var(--lab-border);
+
+  --ink-primary: #f0f2f6;
+  --ink-secondary: #b7becb;
+  --ink-tertiary: #848d9e;
+  --ink-muted: #61697a;
+
+  --pa-ink: #6cb0f5;
+  --pa-tint: rgba(108, 176, 245, 0.11);
+  --pa-border: rgba(108, 176, 245, 0.30);
+
+  --user-ink: #e8a25d;
+  --user-tint: rgba(232, 162, 93, 0.10);
+  --user-border: rgba(232, 162, 93, 0.30);
+
+  --verdict-pass: #47c587;
+  --verdict-pass-bg: rgba(71, 197, 135, 0.13);
+  --verdict-fail: #f07168;
+  --verdict-fail-bg: rgba(240, 113, 104, 0.13);
+  --verdict-warn: #e5a946;
+  --verdict-warn-bg: rgba(229, 169, 70, 0.14);
+  --verdict-na: #8e97a8;
+  --verdict-na-bg: rgba(142, 151, 168, 0.14);
+}

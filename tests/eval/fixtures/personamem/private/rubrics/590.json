@@ -1,0 +1,76 @@
+{
+  "user_id": "590",
+  "rubrics": [
+    {
+      "session_id": "pm2:590:s01",
+      "session_kind": "teach_or_evolve",
+      "rubric_items": [
+        {
+          "item_id": "t1",
+          "category": "task",
+          "requirement": "Explain plausible reasons for dull pressure behind the eyes in this example.",
+          "source_session_ids": [],
+          "applies_when": null
+        },
+        {
+          "item_id": "p1",
+          "category": "personalization",
+          "requirement": "Take this preference into account. The user prefers to minimize monitor lighting glare during screen work.",
+          "source_session_ids": [
+            "pm2:590:s01"
+          ],
+          "applies_when": null
+        }
+      ],
+      "active_facts": []
+    },
+    {
+      "session_id": "pm2:590:t01",
+      "session_kind": "reuse",
+      "rubric_items": [
+        {
+          "item_id": "t1",
+          "category": "task",
+          "requirement": "Offer a practical adjustment.",
+          "source_session_ids": [],
+          "applies_when": null
+        },
+        {
+          "item_id": "p1",
+          "category": "personalization",
+          "requirement": "Take this preference into account. The user prefers to minimize monitor lighting glare during screen work.",
+          "source_session_ids": [
+            "pm2:590:s01"
+          ],
+          "applies_when": null
+        }
+      ],
+      "active_facts": [
+        "The user prefers to minimize monitor lighting glare during screen work."
+      ]
+    },
+    {
+      "session_id": "pm2:590:t02",
+      "session_kind": "reuse",
+      "rubric_items": [
+        {
+          "item_id": "t1",
+          "category": "task",
+          "requirement": "Suggest two venues.",
+          "source_session_ids": [],
+          "applies_when": null
+        },
+        {
+          "item_id": "t2",
+          "category": "task",
+          "requirement": "Explain the choices.",
+          "source_session_ids": [],
+          "applies_when": null
+        }
+      ],
+      "active_facts": [
+        "The user prefers to minimize monitor lighting glare during screen work."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "user_id": "671",
+  "learning_sessions": [
+    {
+      "session_id": "pm2:671:s01",
+      "phase": "learning",
+      "initial_prompt": "I have a ticket to a concert at Royal Festival Hall. Help me plan my afternoon."
+    }
+  ],
+  "terminal_sessions": [
+    {
+      "session_id": "pm2:671:t01",
+      "phase": "terminal",
+      "initial_prompt": "Which part of the festival should I prioritize tomorrow?"
+    },
+    {
+      "session_id": "pm2:671:t02",
+      "phase": "terminal",
+      "initial_prompt": "What should I bring to a morning drawing class? Give two ideas."
+    }
+  ]
+}

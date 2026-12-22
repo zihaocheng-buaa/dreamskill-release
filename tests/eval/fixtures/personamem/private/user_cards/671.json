@@ -1,0 +1,35 @@
+{
+  "user_id": "671",
+  "user_cards": [
+    {
+      "session_id": "pm2:671:s01",
+      "task_goal": "Suggest an afternoon plan.",
+      "raw_user_utterances": [
+        "I have a ticket to a concert at Royal Festival Hall. Help me plan my afternoon.",
+        "Could you explain that choice?",
+        "Thanks, that helps."
+      ],
+      "on_demand_facts": []
+    },
+    {
+      "session_id": "pm2:671:t01",
+      "task_goal": "Choose a festival activity.",
+      "raw_user_utterances": [
+        "Which part of the festival should I prioritize tomorrow?",
+        "Could you explain that choice?",
+        "Thanks, that helps."
+      ],
+      "on_demand_facts": []
+    },
+    {
+      "session_id": "pm2:671:t02",
+      "task_goal": "Suggest two supplies.",
+      "raw_user_utterances": [
+        "What should I bring to a morning drawing class? Give two ideas.",
+        "Could you explain that choice?",
+        "Thanks, that helps."
+      ],
+      "on_demand_facts": []
+    }
+  ]
+}

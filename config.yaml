@@ -1,0 +1,15 @@
+workspace: workspace
+defaults:
+  base_url: http://127.0.0.1:8000/v1
+  api_key_env: OPENAI_API_KEY
+  model: deepseek-v4.1-flash-1017
+  stream: true
+  reasoning_effort: low
+  output_mode: native
+  timeout_seconds: 600
+  max_retries: 2
+  max_repair_attempts: 3
+verification:
+  concurrency: 6
+  repeats: 3
+  max_candidate_rounds: 2

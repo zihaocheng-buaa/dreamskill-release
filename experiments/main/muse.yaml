@@ -1,0 +1,125 @@
+dataset: DreamSkill-150-r3
+dataset_dir: ../../benchmark/data/DreamSkill-150-r3
+output_dir: ../../workspace/main/muse
+cases:
+- level: 1
+  user_id: p116
+- level: 1
+  user_id: p155
+- level: 1
+  user_id: p264
+- level: 1
+  user_id: p413
+- level: 1
+  user_id: p427
+- level: 1
+  user_id: p555
+- level: 1
+  user_id: p598
+- level: 1
+  user_id: p606
+- level: 1
+  user_id: p729
+- level: 1
+  user_id: p918
+- level: 2
+  user_id: l2_cupid_100_linguistics_professor
+- level: 2
+  user_id: l2_cupid_157_music_education_specialist
+- level: 2
+  user_id: l2_cupid_176_startup_advisor
+- level: 2
+  user_id: l2_cupid_202_nba_analyst_and_statistician
+- level: 2
+  user_id: l2_cupid_207_mobile_device_reviewer
+- level: 2
+  user_id: l2_cupid_209_high_school_geography_teacher
+- level: 2
+  user_id: l2_cupid_226_musicologist
+- level: 2
+  user_id: l2_cupid_252_visual_arts_educator
+- level: 2
+  user_id: l2_cupid_34_game_developer
+- level: 2
+  user_id: l2_cupid_47_cultural_anthropologist
+- level: 3
+  user_id: ad_gus_crane
+- level: 3
+  user_id: ad_hope_king
+- level: 3
+  user_id: ad_june_ward
+- level: 3
+  user_id: ad_nora_moon
+- level: 3
+  user_id: ad_ray_miles
+- level: 3
+  user_id: vb_U010040
+- level: 3
+  user_id: vb_U010048
+- level: 3
+  user_id: vb_U073411
+- level: 3
+  user_id: vb_U337902
+- level: 3
+  user_id: vb_U528681
+repeats: 1
+max_turns: 8
+concurrency: 1
+models:
+  method:
+    model: Muse-Glimmer-1.5-30B
+    expected_response_model: Muse-Glimmer-1.5-30B
+    base_url: http://127.0.0.1:8000/v1
+    api_key_env: MUSE_API_KEY
+    reasoning_effort: high
+    temperature: 1.0
+    top_p: 0.95
+    top_k: 20
+    min_p: 0.0
+    presence_penalty: 0.0
+    repetition_penalty: 1.0
+    max_completion_tokens: 32768
+    timeout_seconds: 600
+    max_retries: 3
+    trust_env: false
+    concurrency: 1
+  simulator:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    thinking: false
+    temperature: 1
+    max_completion_tokens: 12000
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+  rubric_check:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    reasoning_effort: high
+    temperature: 1
+    max_completion_tokens: 65536
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+methods:
+  skillnet_dsh:
+    source: trajectory
+    on_invalid_metadata: skip
+  a_mem:
+    on_invalid_evolution: store_unevolved
+  skillopt_sleep:
+    max_tasks: 40
+  dreamskill:
+    output_mode: native
+    decision_mode: joint_history
+    max_repair_attempts: 3
+    timeout_seconds: 600
+    verification:
+      enabled: false
+  autoskill: {}
+  mem0: {}
+  agentic_rag: {}
+  naive_rag: {}
+  full_history:
+    max_history_tokens: 32768
+  current_session: {}

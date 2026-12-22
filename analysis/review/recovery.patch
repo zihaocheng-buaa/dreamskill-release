@@ -1,0 +1,471 @@
+--- /dev/null
++++ b/batch.py
+@@ -0,0 +1,200 @@
++"""Continue the mixed runner after a stopped event loop. Keep confirmed learning and test sessions."""
++import asyncio, concurrent.futures, functools, json, os, shutil, socket, sys, tempfile
++from pathlib import Path
++from dreamskill_eval.evidence import Journal,provenance
++from dreamskill_eval import checkpoint
++from eval.dataset import read_json
++from eval.recorder import utc_timestamp,write_json
++from study import inspect_study, digest
++from results import terminal_dir,terminal_score,export
++from resume import require,ROOT,OUT,REC
++from terminals import ParallelTrajectory
++import mixed
++
++BASE=REC/"stopped.json"
++H=REC/"current_session-H.json"
++def intact(row):
++    return {sid:t for sid,t in row.get('terminal',{}).items() if t['status']=='completed'}
++
++class Remaining(ParallelTrajectory):
++    async def _test(self,case,index):
++        job=self.log.row
++        previous=job["attempts"][-1]
++        sid=case.terminal_session_ids[index]
++        done=intact(previous)
++        if sid in done:
++            require(done[sid]["version"]==job["frozen_version"],"Different freeze")
++            job["terminal"][sid]=done[sid].copy()
++            return
++        await super()._test(case,index)
++
++class CheckRestore(ParallelTrajectory):
++    async def _phase(self,owner,planned):
++        row=self.log.row
++        old=row["attempts"][-1]
++        require(self.log.phase=="learning" and old["completed"][:len(row["completed"])]==row["completed"],"Prefix mismatch")
++        require(self.env.cursor["learning"]==len(row["completed"]) and row['completed'],"No restored progress")
++        self._verify_state()
++        require(row["frozen_version"]==old["frozen_version"],"Frozen versions differ")
++        raise Restored()
++
++class Restored(Exception):pass
++
++def copy_confirmed(root,group,row):
++    prev=row['attempts'][-1]
++    done=intact(prev)
++    for case in group.cases:
++        for idx,sid in enumerate(case.terminal_session_ids):
++            if sid not in done:continue
++            src=terminal_dir(ROOT/prev['directory'],case.level,idx)
++            dst=terminal_dir(root/row['directory'],case.level,idx)
++            if dst.exists():
++                require(idx==0,"Unexpected replay of a confirmed test")
++                dst.rename(dst.with_name('restored-learning'))
++            shutil.copytree(src,dst)
++            require(terminal_score(root/row["directory"],row,case,idx)==done[sid]["score"],"Copied score mismatch")
++
++def configure(exp,run,live):
++    keys=[]
++    settings={}
++    for role,model in exp.models.roles().items():
++        if live:
++            url,key=model.resolve_endpoint()
++            keys.append(key)
++            settings[role]=model.model_copy(update={"base_url":url})
++        else:
++            os.environ['OFFLINE_KEY']='offline-local'
++            settings[role]=model.model_copy(update={"base_url":"http://127.0.0.1:1/v1","api_key_env":"OFFLINE_KEY"})
++    exp=exp.model_copy(update={"models":exp.models.model_copy(update=settings)})
++    if live:require(exp.models.model_dump(mode="json")==run["effective_models"],"Model configuration changed")
++    return exp,tuple(keys)
++
++def precheck(run,groups):
++    before=read_json(REC/'before-stop.json')
++    count=0
++    verified={}
++    for job,old in zip(run['trajectories'],before['trajectories'],strict=True):
++        group=groups[job["user_id"]]
++        ids=list(group.learning_session_ids+group.terminal_session_ids)
++        require(job['directory']==old['directory'] and job['completed']==old['completed'] and intact(old)==intact(job),"Progress changed")
++        if job['status']=='completed':
++            require(job['completed']==ids,"Short completed job")
++            continue
++        if (job["method"],job["user_id"])==("current_session","H"):
++            require(read_json(H)["job"]["attempts"][0]==job,"H source changed")
++            continue
++        require(job['status'] in ('cancelled','failed') and all(e["type"]=="CancelledError" for e in job['errors']),"Different failure type")
++        path=ROOT/job['directory']
++        ck=read_json(path/'checkpoint.json')
++        n=len(ck['completed'])
++        require(ck['completed']==ids[:n] and n>0 and ck["frozen_version"]==job["frozen_version"],"Unusable checkpoint")
++        require(set(ck['completed'])|set(intact(job))==set(job['completed']),"Lost confirmed session")
++        require(len(job['completed'])<len(ids),"Already finished")
++        for case in group.cases:
++            for i,sid in enumerate(case.terminal_session_ids):
++                if sid in intact(job):
++                    t=job["terminal"][sid]
++                    require(t["version"]==ck["frozen_version"] and terminal_score(path,job,case,i)==t["score"],"Terminal changed")
++        require(not any(t["outcome_unknown"] for t in map(json.loads,(path/'calls.jsonl').open())), "Unresolved charge")
++        verified[job["directory"]]=[digest(path/f) for f in ('calls.jsonl','checkpoint.json','versions.jsonl','events.jsonl','decisions.jsonl')]
++        count+=1
++    require(count==41,"Number of recoveries changed")
++    return dict(runner=digest(Path(__file__)),manifest=digest(BASE),verified=verified)
++
++def resumed(job,group,live):
++    row=mixed.job_row(job["method"],group)
++    row['attempts']=[job if live else dict(job,directory=str(ROOT/job['directory']))]
++    row['directory']+='-resume1'
++    require(not (ROOT/row['directory']).exists(),"Existing recovery")
++    return row
++
++async def main(mode,net):
++    require(mode in ("check","run"),"Mode")
++    live=mode=="run"
++    loop=asyncio.get_running_loop()
++    async def resolve(host,port,*,family=0,type=0,proto=0,flags=0):
++        return await loop.run_in_executor(net,socket.getaddrinfo,host,port,family,type,proto,flags)
++    loop.getaddrinfo=resolve
++    loop.set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=256,thread_name_prefix="sdk"))
++    require(digest(ROOT/'run.json')==digest(BASE),"Source run has moved")
++    run=read_json(BASE)
++    try:os.kill(run['pid'],0)
++    except ProcessLookupError:pass
++    else:raise RuntimeError("Original worker is active")
++    exp,check,groups,plan=inspect_study()
++    require(read_json(OUT/'prepared/plan.json')==run['plan']==plan,"Plan mismatch")
++    require(run['versions']==provenance(check) and check.to_dict()==read_json(OUT/'prepared/sdk-check.json'),"Source mismatch")
++    exp,keys=configure(exp,run,live)
++    by_id={group.user_id:group for group in groups}
++    seal=precheck(run,by_id)
++    print(utc_timestamp(),"metadata confirmed",len(seal["verified"]),flush=True)
++    jobs=[]
++    rows=run['trajectories']
++    for i,job in enumerate(rows):
++        if job['status']=='completed':continue
++        if (job["method"],job["user_id"])==("current_session","H"):
++            hi=i
++            rows[i]=read_json(H)["job"]
++            continue
++        group=by_id[job['user_id']]
++        new=resumed(job,group,live)
++        jobs.append((i,group,new))
++    if not live:
++        mixed.ParallelTrajectory=CheckRestore
++        for i,group,row in jobs:
++            with tempfile.TemporaryDirectory(dir=REC) as temp:
++                path=Path(temp)
++                workspace=rows[i]['workspace']
++                shutil.copytree(ROOT/workspace,path/workspace)
++                await mixed.execute(exp,check.methods[row['method']],group,Journal(path,row,None,keys))
++                require([e["type"] for e in row["errors"]]==['Restored'],f"Offline probe failed for {row['directory']}: {[e['type'] for e in row['errors']]}")
++                copy_confirmed(path,group,row)
++                require(digest(path/row["directory"]/"calls.jsonl")==seal["verified"][rows[i]["directory"]][0],"Meter mismatch")
++            print('Restored offline',row['directory'],len(row['completed']),len(intact(rows[i])),flush=True)
++        write_json(REC/'batch.checked',seal)
++        return
++    require(seal==read_json(REC/'batch.checked'),"Offline check differs")
++    with (REC/'batch.started').open('x') as f:f.write(utc_timestamp())
++    mixed.ParallelTrajectory=Remaining
++    run.update(status="running",pid=os.getpid(),recovered_at=utc_timestamp(),recovery_source="recovery/stopped.json")
++    def update():
++        rows[hi]=read_json(H)["job"]
++        write_json(ROOT/'run.json',run)
++    async def one(i,group,row):
++        old=rows[i]
++        def progress(ev):
++            with (ROOT/'progress.jsonl').open('a') as f:
++                f.write(json.dumps(dict(at=utc_timestamp(),recovery=True,**ev))+"\n")
++            current=dict(row)
++            current["terminal"]={**row.get("terminal",{}),**intact(old)}
++            if len(current['completed'])<len(old['completed']):
++                current['completed']=old['completed']
++            if row['status']=="completed":current['status']="running"
++            rows[i]=current
++            update()
++        await mixed.execute(exp,check.methods[row['method']],group,Journal(ROOT,row,progress,keys))
++        copy_confirmed(ROOT,group,row)
++        rows[i]=row
++        update()
++        print(utc_timestamp(),row['method'],row['user_id'],row['status'],len(row['completed']),flush=True)
++    async def h_monitor():
++        while rows[hi]["status"]=="running":
++            try:os.kill(read_json(H)["pid"],0)
++            except ProcessLookupError:raise RuntimeError("H sidecar stopped")
++            await asyncio.sleep(3)
++            update()
++    update()
++    outcomes=await asyncio.gather(h_monitor(),*(one(*args) for args in jobs),return_exceptions=True)
++    run.update(status="incomplete",closed_at=utc_timestamp())
++    update()
++    for error in outcomes:
++        if isinstance(error,BaseException):raise error
++    export(groups,ROOT,rows)
++    require(all(row["status"]=="completed" for row in rows),"Check incomplete rows")
++    run.update(status="completed")
++    update()
++    print('Finished all',len(rows))
++
++if __name__=='__main__':
++    with concurrent.futures.ThreadPoolExecutor(max_workers=16,thread_name_prefix="network") as net:
++        asyncio.run(main(sys.argv[1],net))
+--- /dev/null
++++ b/fill.py
+@@ -0,0 +1,166 @@
++"""Recover only failed terminal sessions using an immutable learning checkpoint."""
++import asyncio
++import json
++import os
++import shutil
++import sys
++import tempfile
++from pathlib import Path
++
++from batch import ROOT, OUT, REC, Remaining, configure, copy_confirmed, intact, require
++from dreamskill_eval.evidence import Journal, provenance
++from eval.dataset import read_json
++from eval.recorder import utc_timestamp, write_json
++from study import digest, inspect_study
++import mixed
++
++UPDATES = REC / "terminal-updates"
++
++
++def get_source(run, name):
++    row, = [j for j in run["trajectories"] if name == j["method"]+"-"+j["user_id"]]
++    while (link := state_file(row)).exists():
++        state = read_json(link)
++        require(state["checked"] and state["job"]["attempts"][-1] == row, "Recovery still active or inconsistent")
++        row = state["job"]
++    return row
++
++
++def state_file(row):
++    return UPDATES / (row["method"]+"-"+Path(row["directory"]).name+".json")
++
++
++def prepare(prev, group):
++    path = ROOT/prev["directory"]
++    ck = read_json(path/"checkpoint.json")
++    require(prev["status"]=="failed" and prev["errors"],"Not a failed job")
++    require(ck["completed"]==list(group.learning_session_ids) and not ck["pending"], "Not fully learned")
++    require(ck["frozen_version"] and ck["frozen_version"]==prev["frozen_version"],"Invalid checkpoint")
++    require(set(prev["terminal"])==set(group.terminal_session_ids),"Unexpected terminal plan")
++    done = intact(prev)
++    missing = [sid for sid in group.terminal_session_ids if sid not in done]
++    require(missing and missing==prev["unexecuted"] and all(prev["terminal"][sid]["status"]=="failed" for sid in missing),"Pending or unverified sessions")
++    require(all(t["version"]==prev["frozen_version"] for t in prev["terminal"].values()), "Different terminal versions")
++    require(all(e["session_id"] in missing and e["phase"]=="terminal" for e in prev["errors"]), "Other failure")
++    require(prev["completed"]==ck["completed"]+[k for k in group.terminal_session_ids if k in done],"Archive mismatch")
++    with (path/"calls.jsonl").open() as f:
++        require(all(not t["outcome_unknown"] and (not t["sent"] or t["usage"]["status"]=="complete") for t in map(json.loads,f)),"Unresolved charge")
++    row = mixed.job_row(prev["method"],group)
++    row["attempts"]=[prev]
++    row["directory"]=prev["directory"]+"-fill"
++    require(not (ROOT/row["directory"]).exists(), "Output exists")
++    files = {k:digest(path/k) for k in ("checkpoint.json","calls.jsonl","model_io.jsonl","versions.jsonl","events.jsonl","decisions.jsonl")}
++    return row, dict(source=prev, files=files, runner=digest(Path(__file__)), parent=digest(REC/"batch.py"))
++
++
++class Probe(Remaining):
++    async def _test(self,case,index):
++        sid=case.terminal_session_ids[index]
++        old=self.log.row["attempts"][-1]
++        if sid in intact(old):
++            return await super()._test(case,index)
++        self._verify_state()
++        require(self.log.row["frozen_version"]==old["frozen_version"] and sid in old["unexecuted"],"Unexpected test")
++        raise OfflineReady()
++
++
++class OfflineReady(Exception):
++    pass
++
++
++async def probe(row,group,exp,method,keys,stamp):
++    with tempfile.TemporaryDirectory(dir=REC) as folder:
++        tmp=Path(folder)
++        old=row["attempts"][-1]
++        prev=ROOT/old["directory"]
++        workspace=read_json(prev/"checkpoint.json")["workspace"]
++        shutil.copytree(ROOT/workspace,tmp/workspace)
++        row["attempts"]=[dict(old,directory=str(prev))]
++        await mixed.execute(exp,method,group,Journal(tmp,row,None,keys))
++        require([e["type"] for e in row["errors"]]==["OfflineReady"],f'Probe failed {row["errors"]}')
++        require(intact(row)==intact(old) and row["completed"]==list(group.learning_session_ids),"Invalid restore")
++        copy_confirmed(tmp,group,row)
++        for k in ("calls.jsonl","model_io.jsonl"):
++            require(digest(tmp/row["directory"]/k)==stamp["files"][k],"Unexpected call")
++        print("Offline ready",row["directory"],"learned",len(row["completed"]),"preserve",len(intact(row)),"retry",len(old["unexecuted"]))
++
++
++def verify(row,group):
++    old = row["attempts"][-1]
++    dest=ROOT/row["directory"]
++    src=ROOT/old["directory"]
++    require(row["frozen_version"]==old["frozen_version"] and all(row["terminal"][sid]==v for sid,v in intact(old).items()),"Confirmed test changed")
++    require(set(row["completed"])==set(group.learning_session_ids)|set(intact(row)),"Session lost")
++    with (src/"calls.jsonl").open("rb") as original, (dest/"calls.jsonl").open("rb") as final:
++        for line in original:
++            require(next(final)==line,"Meter prefix changed")
++        calls=list(map(json.loads,final))
++    require(calls and all(c["phase"]=="terminal" and c["session_id"] in old["unexecuted"] for c in calls),"Unexpected request")
++    require(all(not c["outcome_unknown"] and (not c["sent"] or c["usage"]["status"]=="complete") for c in calls),"Check provider")
++    require(row["status"] in ("completed","failed"),"Bad end state")
++    if row["status"]=="completed":
++        require(row["completed"]==list(group.learning_session_ids+group.terminal_session_ids) and not row["unexecuted"] and not row["errors"], "Unfinished job")
++    return sum(c["sent"] for c in calls)
++
++
++async def fill(row,group,exp,method,keys):
++    old=row["attempts"][-1]
++    state=state_file(old)
++    def publish(job,checked=False):
++        write_json(state,dict(pid=os.getpid(),at=utc_timestamp(),checked=checked,job=job))
++    def progress(event):
++        with state.with_suffix(".progress.jsonl").open("a") as f:
++            f.write(json.dumps(dict(at=utc_timestamp(),**event))+"\n")
++        current=dict(row,status="running",completed=old["completed"])
++        current["terminal"]={**row.get("terminal",{}),**intact(old)}
++        for sid in old["unexecuted"]:
++            current["terminal"].setdefault(sid,dict(old["terminal"][sid],status="running"))
++        publish(current)
++    await mixed.execute(exp,method,group,Journal(ROOT,row,progress,keys))
++    copy_confirmed(ROOT,group,row)
++    # A restored frozen learner keeps the original checkpoint; the SDK does not re-create it.
++    ck=ROOT/row["directory"]/"checkpoint.json"
++    if not ck.exists():
++        shutil.copy2(ROOT/old["directory"]/"checkpoint.json",ck)
++    sent=verify(row,group)
++    publish(row,True)
++    print(utc_timestamp(),row["directory"],row["status"],"new sends",sent,"tests",len(intact(row)),"failures",len(row["errors"]))
++
++
++async def run(mode,names):
++    require(mode in ["check","run"] and names and len(set(names))==len(names),"Command")
++    exp,check,groups,plan=inspect_study()
++    data=read_json(ROOT/"run.json")
++    require(plan==data["plan"]==read_json(OUT/"prepared/plan.json"),"Schedule changed")
++    require(check.to_dict()==read_json(OUT/"prepared/sdk-check.json") and provenance(check)==data["versions"],"Source changed")
++    live=mode=="run"
++    exp,keys=configure(exp,data,live)
++    mixed.ParallelTrajectory=Remaining if live else Probe
++    todo=[]
++    for name in names:
++        old=get_source(data,name)
++        group,=[g for g in groups if g.user_id==old["user_id"]]
++        row,stamp=prepare(old,group)
++        state=state_file(old)
++        receipt=state.with_suffix(".checked")
++        require(not state.with_suffix(".started").exists(),"Already reserved")
++        args=(row,group,exp,check.methods[old["method"]],keys)
++        if not live:
++            await probe(*args,stamp)
++            write_json(receipt,stamp)
++        else:
++            require(read_json(receipt)==stamp,"Rerun offline check")
++            todo.append((state,args))
++    if live:
++        for state,args in todo:
++            with state.with_suffix(".started").open("x") as f:
++                f.write(utc_timestamp())
++        print(utc_timestamp(),"Starting",len(todo),"frozen terminal repairs")
++        outcomes=await asyncio.gather(*(fill(*a) for _,a in todo),return_exceptions=True)
++        for outcome in outcomes:
++            if isinstance(outcome,BaseException):
++                raise outcome
++
++
++if __name__=="__main__":
++    asyncio.run(run(sys.argv[1],sys.argv[2:]))
+--- /dev/null
++++ b/resume.py
+@@ -0,0 +1,96 @@
++"""Resume one verified, failed learning trajectory from its last confirmed session."""
++import asyncio
++from datetime import datetime
++from pathlib import Path
++import json, os, sys, tempfile
++from unittest.mock import patch
++from dreamskill_eval.evidence import Journal, provenance
++from eval.dataset import read_json
++from eval.recorder import utc_timestamp, write_json
++import mixed
++from study import OUT, RUN_NAME, inspect_study, digest
++
++ROOT = OUT/"runs"/RUN_NAME
++REC = OUT/"recovery"
++
++def require(condition, message):
++    if not condition:
++        raise RuntimeError(message)
++
++def select(run, m, group):
++    old, = [j for j in run["trajectories"] if j["method"]==m and j["user_id"]==group.user_id]
++    require(old["status"] == "failed" and old["errors"] and not old.get("terminal"),"Expected a failed learning attempt only")
++    previous = ROOT/old["directory"]
++    ck = read_json(previous/"checkpoint.json")
++    n = len(ck["completed"])
++    require(n and ck["completed"]==old["completed"]==list(group.learning_session_ids[:n]),"Wrong prefix")
++    require(n<len(group.learning_session_ids) and all(e["phase"]=="learning" and e["session_id"]==group.learning_session_ids[n] for e in old["errors"]), "Failure must follow the prefix")
++    calls = list(map(json.loads,(previous/"calls.jsonl").open()))
++    require(all(not t["outcome_unknown"] for t in calls),"Unknown charge")
++    require(calls[-1]["session_id"]==group.learning_session_ids[n] and calls[-1]["status"]=="failed","Check last call")
++    require(not any(t["phase"]=="terminal" for t in calls),"Terminal calls already exist")
++    row = mixed.job_row(m,group)
++    row["attempts"]=[old]
++    row["directory"]+="-resume1"
++    print(utc_timestamp(),m,group.user_id,"prefix",n,"remaining",len(group.learning_session_ids)-n,"terminal",len(group.terminal_session_ids),"prior calls",len(calls))
++    return row,n
++
++async def main(mode,m,g):
++    require(mode in ("run","check"),"Invalid mode")
++    exp,check,groups,plan=inspect_study()
++    run=read_json(ROOT/"run.json")
++    require(read_json(OUT/"prepared/plan.json")==plan==run["plan"], "Plan changed")
++    require(read_json(OUT/"prepared/sdk-check.json")==check.to_dict() and run["versions"]==provenance(check), "Source changed")
++    group, = [c for c in groups if c.user_id==g]
++    row,n=select(run,m,group)
++    name=f"{m}-{g}"
++    state=REC/(name+".json")
++    receipt=REC/(name+".checked")
++    require(not state.exists() and not (ROOT/row["directory"]).exists(),"Recovery already exists")
++    prev=ROOT/row["attempts"][0]["directory"]
++    seal = {k:digest(prev/k) for k in ("checkpoint.json","calls.jsonl","versions.jsonl","events.jsonl","decisions.jsonl")}
++    if mode=="check":
++        # Stop at the first restored turn with network disabled, before model execution.
++        async def stop(self,*,phase):
++            require(phase=="learning" and self.cursor["learning"]==n,"Unexpected restored cursor")
++            turn = await original(self,phase=phase)
++            require(turn.session_id==group.learning_session_ids[n],"Wrong next session")
++            ready.append(True)
++            raise RuntimeError("End of offline check")
++        original=mixed.MixedEnv.next_session
++        ready=[]
++        with tempfile.TemporaryDirectory(dir=REC) as tmp:
++            row["attempts"][0]=dict(row["attempts"][0],directory=str(prev))
++            settings={r:v.model_copy(update={"base_url":"http://127.0.0.1:1/v1","api_key_env":"OFFLINE_KEY"}) for r,v in exp.models.roles().items()}
++            os.environ["OFFLINE_KEY"]="offline-local"
++            offline=exp.model_copy(update={"models":exp.models.model_copy(update=settings)})
++            with patch.object(mixed.MixedEnv,"next_session",stop):
++                await mixed.execute(offline,check.methods[m],group,Journal(Path(tmp),row,None,("offline-local",)))
++            require(ready==[True] and len(row["completed"])==n and digest(Path(tmp)/row["directory"]/"calls.jsonl")==seal["calls.jsonl"], "Restore or billing mismatch")
++        write_json(receipt,dict(files=seal,runner=digest(Path(__file__))))
++        print("Offline restore passed. No new requests.")
++        return
++    require(read_json(receipt)==dict(files=seal,runner=digest(Path(__file__))),"Offline check must match")
++    settings, keys={},[]
++    for role,cfg in exp.models.roles().items():
++        url,key=cfg.resolve_endpoint()
++        keys.append(key)
++        settings[role]=cfg.model_copy(update={"base_url":url})
++    exp=exp.model_copy(update={"models":exp.models.model_copy(update=settings)})
++    require(exp.models.model_dump(mode="json")==run["effective_models"],"Live model settings mismatch")
++    # One source receives one exclusive reservation. The main worker owns run.json until it exits.
++    with (REC/(name+".started")).open("x") as marker:
++        marker.write(utc_timestamp())
++    def progress(event):
++        at=utc_timestamp()
++        with (REC/(name+".progress.jsonl")).open("a") as f:
++            f.write(json.dumps(dict(at=at,**event))+"\n")
++        write_json(state,dict(pid=os.getpid(),at=at,job=row))
++    await mixed.execute(exp,check.methods[m],group,Journal(ROOT,row,progress,tuple(keys)))
++    print(utc_timestamp(),row["status"],len(row["completed"]),len(row["errors"]))
++    require(row["status"]=="completed","Check failure metadata")
++    require(row["completed"]==list(group.learning_session_ids+group.terminal_session_ids),"Incomplete sessions")
++    require(all(t["version"]==row["frozen_version"] and t["status"]=="completed" for t in row["terminal"].values()), "Invalid freeze")
++
++if __name__=="__main__":
++    asyncio.run(main(*sys.argv[1:]))

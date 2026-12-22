@@ -1,0 +1,450 @@
+--- a/board.py
++++ b/board.py
+@@ -11,7 +11,7 @@
+ from zoneinfo import ZoneInfo
+ 
+ from results import summary
+-from study import HERE, NAMES, OUT
++from study import HERE, NAMES, OUT, PRIOR, RUN_NAME
+ 
+ LOCAL = ZoneInfo("Asia/Shanghai")
+ 
+@@ -76,7 +76,9 @@
+ 
+ 
+ def snapshot(out, meters):
+-    source = max((out / "runs").glob("*/run.json"), key=lambda p: p.stat().st_mtime_ns, default=None)
++    source = out / "runs" / RUN_NAME / "run.json"
++    if not source.is_file():
++        source = None
+     run = json.loads(source.read_bytes()) if source else {}
+     plan = run["plan"] if source else json.loads((out / "prepared/plan.json").read_bytes())
+     state = run.get("status", "waiting")
+@@ -118,10 +120,18 @@
+                 last=meter.last, yuan=meter.count["yuan"], calls=meter.count["requests"],
+             ))
+     ref = load_reference(out / "prepared/independent.csv")
+-    scores = [row for row in summary(ref, mixed) if row["group"] == "All"]
++    groups = plan["design"]["groups"]
++    scores = [row for row in summary(ref, mixed, groups) if row["group"] == "All"]
++    combined = []
++    if groups == list("CDEFGHIJ"):
++        combined = [row for row in summary(
++            load_reference(PRIOR / "independent.csv") + ref,
++            load_reference(PRIOR / "mixed.csv") + mixed,
++            list("ABCDEFGHIJ"),
++        ) if row["group"] == "All"]
+     now = datetime.now(LOCAL)
+     return dict(time=now.isoformat(timespec="seconds"), peak=peak(now), status=state, started=run.get("started_at"),
+-                jobs=jobs, totals=dict(amounts), scores=scores)
++                jobs=jobs, totals=dict(amounts), scores=scores, combined=combined, run_name=RUN_NAME)
+ 
+ 
+ def publish(out, data):
+--- /dev/null
++++ b/combine.py
+@@ -0,0 +1,84 @@
++"""Join only complete, matched A/B and C–J aggregates. Meter only the extra batch."""
++
++from collections import Counter
++
++from eval.dataset import read_json
++from eval.recorder import write_json
++
++from board import Meter, load_reference
++from results import write_tables
++from study import METHODS, OUT, PRIOR, RUN_NAME, write_csv
++
++
++def validate(p, independent, mixed):
++    expected = {
++        (m, r["group"], r["level"], r["user_id"]): r["terminal"]
++        for r in p["roster"] for m in METHODS
++    }
++    for rows in (independent, mixed):
++        actual = {(r["method"], r["group"], r["level"], r["user_id"]): r["scored"] for r in rows}
++        if len(rows) != len(expected) or actual != expected:
++            raise ValueError("Missing, duplicate or unpaired session totals")
++        if any(not (0 <= r["hit"] <= r["applicable"]) or r["turn_sum"] < r["scored"] for r in rows):
++            raise ValueError("Invalid score counts")
++
++
++def verified_tables(root):
++    run = read_json(root / "run.json")
++    p = run["plan"]
++    jobs = run["trajectories"]
++    if run["status"] != "completed" or len(jobs) != p["jobs"]:
++        raise ValueError("A batch is incomplete")
++    keys = {(j["method"], j["user_id"]) for j in jobs}
++    if keys != {(m, g) for m in METHODS for g in p["design"]["groups"]}:
++        raise ValueError("Unexpected method or group")
++    for j in jobs:
++        expected = [r["session_id"] for r in p["schedule"] if r["group"] == j["user_id"]]
++        if j["status"] != "completed" or j["unexecuted"] or j["errors"] or j["completed"] != expected:
++            raise ValueError("Unfinished trajectory")
++        if any(t["status"] != "completed" or t["version"] != j["frozen_version"] for t in j["terminal"].values()):
++            raise ValueError("Invalid frozen terminal state")
++    ref, mixed = (load_reference(root / name) for name in ("independent.csv", "mixed.csv"))
++    validate(p, ref, mixed)
++    return ref, mixed
++
++
++def accounting(root):
++    totals = Counter()
++    rows = []
++    for j in read_json(root / "run.json")["trajectories"]:
++        meter = Meter()
++        meter.read(root / j["directory"] / "calls.jsonl")
++        if not meter.count["requests"]:
++            raise ValueError("Missing trajectory meter")
++        totals.update(meter.count)
++        rows.append(dict(method=j["method"], group=j["user_id"], **meter.count))
++    write_json(root / "meter-extra8.json", dict(totals=dict(totals), jobs=rows))
++    print("C-J only", dict(totals))
++
++
++def merge():
++    batch = OUT / "runs" / RUN_NAME
++    plan = read_json(OUT / "prepared/plan.json")
++    if plan != read_json(batch / "run.json")["plan"]:
++        raise ValueError("Wrong extension plan")
++    original = read_json(PRIOR / "run.json")["plan"]
++    if original["roster"] != plan["excluded_roster"] or original["source_sha256"] != plan["source_sha256"]:
++        raise ValueError("Prior study mismatch")
++    prior_ref, prior_mix = verified_tables(PRIOR)
++    extra_ref, extra_mix = verified_tables(batch)
++    ref = prior_ref + extra_ref
++    mixed = prior_mix + extra_mix
++    if len({(r["level"], r["user_id"]) for r in ref}) != 30 or len(mixed) != 150:
++        raise ValueError("Expected ten disjoint triples")
++    combined = OUT / "combined"
++    combined.mkdir(exist_ok=True)
++    write_csv(combined / "independent.csv", ref)
++    write_csv(combined / "mixed.csv", mixed)
++    write_tables(combined, ref, mixed, list("ABCDEFGHIJ"))
++    print("A-J", combined / "table.md")
++    accounting(batch)
++
++
++if __name__ == "__main__":
++    merge()
+--- a/cross-level.sh
++++ b/cross-level.sh
+@@ -1,15 +1,27 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+-cd "$(dirname "$0")/../.."
+-if [[ -f workspace/eval-sdk/env.sh ]]; then source workspace/eval-sdk/env.sh; fi
+-driver=analysis/cross_level
+-test -f workspace/source/e8e89590a1e1/dreamskill_eval/trajectory.py || { echo "Restore e8e89590a1e1 first. See analysis/README.md." >&2; exit 1; }
+-export PYTHONPATH="$PWD/workspace/source/e8e89590a1e1:$PWD/$driver:$PWD"
+-python=(uv run --offline --locked --no-sync --no-env-file "$PWD/workspace/eval-sdk/.venv/bin/python" -B)
++umask 077
++driver=$(cd "$(dirname "$0")" && pwd)
++cd "$driver/../../../../../.."
++source workspace/eval-sdk/env.sh
++unset OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL
++export PYTHONPATH="$PWD/workspace/l123-paired30-h20-20261220-1450-pQSBfZ/frozen/src:$driver:$PWD"
++export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
++export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 TRANSFORMERS_OFFLINE=1 MEM0_TELEMETRY=false
++export LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_TELEMETRY=false
++export OMP_NUM_THREADS=1
++runner=(uv run --offline --locked --no-sync)
++sdk="$PWD/workspace/eval-sdk/.venv/bin/python"
++python=("${runner[@]}" --no-env-file "$sdk" -B)
+ case "${1:-}" in
+   prepare) "${python[@]}" "$driver/study.py" ;;
+-  test) "${python[@]}" -m pytest -q "$driver/test_cross_level.py" ;;
++  test) "${python[@]}" -m pytest -q -p no:cacheprovider "$driver"/test_*.py ;;
+   board) shift; "${python[@]}" "$driver/board.py" "$@" ;;
+-  run) shift; "${python[@]}" "$driver/mixed.py" "$@" ;;
+-  *) echo "Expected prepare, test, board, or run" >&2; exit 2 ;;
++  check) "${python[@]}" "$driver/preflight.py" ;;
++  merge) "${python[@]}" "$driver/combine.py" ;;
++  worker)
++    bash "$driver/../launch.sh" --guard
++    "${runner[@]}" --env-file .env.sankuai "$sdk" -B "$driver/mixed.py" --run-name mixed-ds-extra8-20261221-1800 --allow-paid
++    "${python[@]}" "$driver/combine.py" ;;
++  *) echo "Expected prepare, check, test, board, merge or worker" >&2; exit 2 ;;
+ esac
+--- a/design.json
++++ b/design.json
+@@ -6,7 +6,7 @@
+   "history_sha256": "a66d40172dad8e5d6444ed6e43788f200f09a1bed176b0f294873eed55b558fe",
+   "snapshot_sha256": "af382df1b36d36235c5922f6b4f87dbfbff0bfabe432a32eb73ccf9d0c7d80b7",
+   "seed": "6548716142996911021",
+-  "groups": ["A", "B"],
++  "groups": ["C", "D", "E", "F", "G", "H", "I", "J"],
+   "methods": [
+     "full_history",
+     "naive_rag",
+--- a/mixed.py
++++ b/mixed.py
+@@ -7,7 +7,8 @@
+ from contextlib import AsyncExitStack
+ import json
+ import os
+-import re
++from datetime import datetime
++from zoneinfo import ZoneInfo
+ 
+ from dreamskill_eval import checkpoint
+ from dreamskill_eval.evidence import Journal, provenance
+@@ -17,7 +18,7 @@
+ from eval.recorder import utc_timestamp, write_json
+ 
+ from results import export, references, terminal_dir
+-from study import METHODS, OUT, inspect_study
++from study import METHODS, OUT, PRIOR, RUN_NAME, inspect_study
+ from terminals import ParallelTrajectory, env_config
+ 
+ 
+@@ -132,18 +133,34 @@
+         log.notify()
+ 
+ 
++def guard(name, now, root):
++    if name != RUN_NAME:
++        raise ValueError("Only the reserved extension name is allowed")
++    local = now.astimezone(ZoneInfo("Asia/Shanghai"))
++    if local.date().isoformat() != "2026-12-21" or local.hour < 18:
++        raise ValueError("Launch allowed only on 2026-12-21 from 18:00 Asia/Shanghai")
++    if root.exists():
++        raise FileExistsError("Existing run: inspect it instead of resubmitting")
++
++
+ async def run(name):
++    root = OUT / "runs" / name
++    guard(name, datetime.now().astimezone(), root)
+     exp, check, groups, plan = inspect_study()
+-    if read_json(OUT / "prepared/plan.json") != plan:
++    if read_json(OUT / "prepared/plan.json") != plan or read_json(OUT / "prepared/sdk-check.json") != check.to_dict():
+         raise ValueError("Repeat the offline check for the current code and plan")
+-    references(groups)
++    ref = references(groups)
++    if len(ref) != 120 or any(r["scored"] != r["planned"] for r in ref):
++        raise RuntimeError("Expected all 120 verified independent trajectories")
++    prior = read_json(PRIOR / "run.json")["effective_models"]
+     keys, endpoints = [], {}
+     for role, settings in exp.models.roles().items():
+         url, key = settings.resolve_endpoint()
++        if url.rstrip("/") != prior[role]["base_url"].rstrip("/"):
++            raise ValueError(f"Unexpected service endpoint for {role}")
+         keys.append(key)
+         endpoints[role] = settings.model_copy(update={"base_url": url})
+     exp = exp.model_copy(update={"models": exp.models.model_copy(update=endpoints)})
+-    root = OUT / "runs" / name
+     jobs = [(group, job_row(method, group)) for method in METHODS for group in groups]
+     manifest = dict(
+         status="running",
+@@ -156,7 +173,8 @@
+         methods=check.to_dict()["methods"],
+         trajectories=[row for _, row in jobs],
+     )
+-    root.mkdir(parents=True, mode=0o700)
++    guard(name, datetime.now().astimezone(), root)
++    root.mkdir(parents=True, mode=0o700, exist_ok=False)
+ 
+     def progress(event):
+         with (root / "progress.jsonl").open("a", encoding="utf-8") as stream:
+@@ -194,6 +212,4 @@
+     parser.add_argument("--run-name", required=True)
+     parser.add_argument("--allow-paid", required=True, action="store_true")
+     args = parser.parse_args()
+-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", args.run_name):
+-        parser.error("Choose a new local run name")
+     asyncio.run(run(args.run_name))
+--- /dev/null
++++ b/preflight.py
+@@ -0,0 +1,48 @@
++"""Offline verification of the reserved batch, without resolving any live credentials."""
++
++from pathlib import Path
++import csv
++import io
++import sys
++
++import dreamskill_eval
++import dreamskill
++import eval as evaluator
++from eval.dataset import read_json
++
++from results import references
++from study import OUT, ROOT, DESIGN, RUN_NAME, inspect_study
++
++
++def verify():
++    frozen = ROOT / DESIGN["source"] / "frozen/src"
++    if not all(Path(pkg.__file__).resolve().is_relative_to(frozen) for pkg in (dreamskill_eval, dreamskill, evaluator)):
++        raise RuntimeError("Expected all three frozen source trees")
++    exp, check, groups, plan = inspect_study()
++    prepared = OUT / "prepared"
++    if read_json(prepared / "plan.json") != plan or read_json(prepared / "sdk-check.json") != check.to_dict():
++        raise RuntimeError("Saved plan or SDK check differs from the current offline preflight")
++    if exp.concurrency != 40 or list(exp.methods) != DESIGN["methods"]:
++        raise RuntimeError("Expected 40 trajectories across the five registered methods")
++    if any(cfg.concurrency < max(plan["terminal_concurrency"].values()) for cfg in exp.models.roles().values()):
++        raise RuntimeError("Insufficient terminal concurrency")
++    ref = references(groups)
++    if len(ref) != 120 or any(r["status"] != "completed" or r["scored"] != r["planned"] for r in ref):
++        raise RuntimeError("Missing independent scores")
++    for name, rows in (("roster", plan["roster"]), ("sessions", plan["schedule"]), ("independent", ref)):
++        buf = io.StringIO(newline="")
++        writer = csv.DictWriter(buf, fieldnames=list(rows[0]))
++        writer.writeheader()
++        writer.writerows(rows)
++        if (prepared / f"{name}.csv").read_bytes() != buf.getvalue().encode():
++            raise RuntimeError(f"{name}.csv differs from the preflight")
++    print("Verified frozen packages, A/B exclusion, role settings, prepared manifest and 120 independent scores.")
++    print("Verified jobs", plan["jobs"], "learning", plan["learning"], "terminal", plan["terminal"])
++    print("Frozen terminal fan-out", plan["terminal_concurrency"])
++    print("Output", OUT / "runs" / RUN_NAME)
++
++
++if __name__ == "__main__":
++    if sys.flags.optimize:
++        raise RuntimeError("Run checks without Python optimization")
++    verify()
+--- a/results.py
++++ b/results.py
+@@ -124,9 +124,9 @@
+     )
+ 
+ 
+-def summary(ref, mixed):
++def summary(ref, mixed, groups=DESIGN["groups"]):
+     records = []
+-    for group in ("All", *DESIGN["groups"]):
++    for group in ("All", *groups):
+         for method in METHODS:
+             cells = {
+                 k: dict(group=group, method=NAMES[method], setting=k)
+@@ -134,7 +134,7 @@
+             }
+             for level in (1, 2, 3, None):
+                 scope = f"L{level}" if level else "Overall"
+-                expected = (len(DESIGN["groups"]) if group == "All" else 1) * (1 if level else 3)
++                expected = (len(groups) if group == "All" else 1) * (1 if level else 3)
+                 values = []
+                 for source in (ref, mixed):
+                     part = [
+@@ -164,17 +164,22 @@
+             mixed.extend(mixed_score(root, job, case) for case in group.cases)
+     if mixed:
+         write_csv(root / "mixed.csv", mixed)
+-    records = summary(ref, mixed)
++    write_tables(root, ref, mixed, DESIGN["groups"])
++    print(f"Independent {sum(r['scored'] is not None for r in ref)}/{len(ref)}; Mixed {len(mixed)}/{len(ref)}")
++
++
++def write_tables(root, ref, mixed, groups):
++    records = summary(ref, mixed, groups)
+     write_csv(root / "scores.csv", records)
+     lines = [
+-        "# 6.5 Mixed-Level Learning",
++        f"# 6.5 Mixed-Level Learning · {groups[0]}–{groups[-1]}",
+         "",
+         "DeepSeek V4.1 Flash 非思考模式 · Independent 使用历史主实验。Mixed 减 Independent 得到差值。",
+         "FSR 用百分数，差值用百分点。Turns 用惩罚轮数。缺项用 — 表示，缺少任意一人的结果时不计算该组汇总。",
+         "历史对照含不同方法版本，供描述性比较。逐条来源见 [independent.csv](independent.csv)。",
+         "",
+     ]
+-    for group in ("All", *DESIGN["groups"]):
++    for group in ("All", *groups):
+         lines += [
+             f"## {group}",
+             "",
+@@ -186,4 +191,3 @@
+                 lines.append("| " + " | ".join(x or "—" for x in list(r.values())[1:]) + " |")
+         lines.append("")
+     (root / "table.md").write_text("\n".join(lines), encoding="utf-8")
+-    print(f"Independent {sum(r['scored'] is not None for r in ref)}/{len(ref)}; Mixed {len(mixed)}/{len(ref)}")
+--- a/study.py
++++ b/study.py
+@@ -16,9 +16,11 @@
+ from eval.recorder import write_json
+ 
+ HERE = Path(__file__).resolve().parent
+-ROOT = HERE.parents[1]
++ROOT = HERE.parents[5]
+ DESIGN = read_json(HERE / "design.json")
+-OUT = ROOT / "workspace/analysis/cross_level" / DESIGN["engine"]
++OUT = HERE.parent
++PRIOR = OUT.parent / "runs/mixed-ds-20261221-115515"
++RUN_NAME = "mixed-ds-extra8-20261221-1800"
+ METHODS = DESIGN["methods"]
+ NAMES = {
+     "full_history": "Full History",
+@@ -35,14 +37,22 @@
+ 
+ def sample(cases):
+     rng = random.Random(int(DESIGN["seed"]))
++    previous = {name: [] for name in ("A", "B")}
+     groups = {name: [] for name in DESIGN["groups"]}
++    remaining = []
++    # Finish all three original draws before consuming any more random numbers.
+     for level in (1, 2, 3):
+         pool = sorted((c for c in cases if c.level == level), key=lambda c: c.user_id)
+         if len(pool) != 10 or len({c.user_id for c in pool}) != len(pool):
+             raise ValueError(f"Expected the 10 distinct L{level} main-study users")
+-        for members, case in zip(groups.values(), rng.sample(pool, len(groups)), strict=True):
++        selected = rng.sample(pool, len(previous))
++        for members, case in zip(previous.values(), selected, strict=True):
+             members.append(case)
+-    return groups
++        remaining.append([c for c in pool if c not in selected])
++    for pool in remaining:
++        for members, case in zip(groups.values(), rng.sample(pool, len(pool)), strict=True):
++            members.append(case)
++    return previous, groups
+ 
+ 
+ @dataclass(frozen=True)
+@@ -113,7 +123,13 @@
+     check_roles(exp.models.model_dump(mode="json"))
+     # DeepSeek's main run reused L1/L2 and scheduled only L3 in its YAML.
+     earlier = [Selection(level=c["level"], user_id=c["user_id"]) for c in read_json(history)]
+-    draw = sample([*earlier, *exp.cases])
++    old, draw = sample([*earlier, *exp.cases])
++    before = read_json(PRIOR / "run.json")
++    if before["status"] != "completed" or before["plan"]["design"] != dict(DESIGN, groups=list(old)):
++        raise ValueError("Original study and extension must have the same design")
++    excluded = [(name, c.level, c.user_id) for name, cases in old.items() for c in cases]
++    if excluded != [(r["group"], r["level"], r["user_id"]) for r in before["plan"]["roster"]]:
++        raise ValueError("Original draw does not match groups A and B")
+     selected = [c for members in draw.values() for c in members]
+     exp = exp.model_copy(
+         update={
+@@ -162,8 +178,23 @@
+                 )
+     count = len(METHODS)
+     versions = provenance(check)
++    if versions["source_sha256"] != before["plan"]["source_sha256"] or exp.max_turns != before["max_turns"]:
++        raise ValueError("Source or max_turns changed since A/B")
++    if versions["method_module_sha256"] != before["versions"]["method_module_sha256"]:
++        raise ValueError("Method modules changed since A/B")
++    for key, method in check.to_dict()["methods"].items():
++        if method != dict(before["methods"][key], planned=method["planned"]):
++            raise ValueError(f"Method configuration changed since A/B: {key}")
++    expected = before["effective_models"]
++    actual = exp.models.model_dump(mode="json")
++    for role in exp.models.roles():
++        actual[role]["base_url"] = actual[role]["base_url"] or expected[role]["base_url"]
++    if actual != expected:
++        raise ValueError("Model or retry settings changed since A/B")
+     manifest = {
+         "design": DESIGN,
++        "previous_run": PRIOR.name,
++        "excluded_roster": before["plan"]["roster"],
+         "roster": roster,
+         "schedule": schedule,
+         "jobs": len(groups) * count,
+@@ -175,6 +206,8 @@
+             name: digest(HERE / name) for name in ("study.py", "mixed.py", "terminals.py", "results.py", "cross-level.sh")
+         },
+     }
++    if (len(roster), manifest["jobs"], manifest["learning"], manifest["terminal"]) != (24, 40, 3445, 835):
++        raise ValueError("Unexpected extension size")
+     return exp, check, groups, manifest
+ 
+ 

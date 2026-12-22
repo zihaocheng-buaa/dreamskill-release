@@ -1,0 +1,2 @@
+# Patch contents include literal whitespace from the compared files.
+*.patch -text -whitespace

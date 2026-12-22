@@ -1,0 +1,58 @@
+max_turns: 8
+methods:
+  dreamskill:
+    output_mode: native
+    decision_mode: joint_history
+    max_repair_attempts: 3
+    timeout_seconds: 600
+    verification:
+      enabled: false
+  skillnet_dsh:
+    source: trajectory
+    on_invalid_metadata: skip
+  full_history:
+    max_history_tokens: 32768
+simulator:
+  model: deepseek-v4.1-flash-tencent
+  expected_response_model: deepseek-v4.1-flash-1017
+  thinking: false
+  temperature: 1
+  max_completion_tokens: 12000
+  timeout_seconds: 915
+  max_retries: 3
+  trust_env: false
+rubric_check:
+  model: deepseek-v4.1-flash-tencent
+  expected_response_model: deepseek-v4.1-flash-1017
+  reasoning_effort: high
+  temperature: 1
+  max_completion_tokens: 65536
+  timeout_seconds: 915
+  max_retries: 3
+  trust_env: false
+engines:
+  deepseek:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    thinking: false
+    temperature: 1
+    max_completion_tokens: 12000
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+  qwen:
+    model: Qwen4-35B-A3B
+    expected_response_model: Qwen4-35B-A3B
+    api_key_env: QWEN_H20_KEY
+    reasoning_effort: high
+    temperature: 1.0
+    top_p: 0.95
+    top_k: 20
+    min_p: 0.0
+    presence_penalty: 0.0
+    repetition_penalty: 1.0
+    max_completion_tokens: 32768
+    timeout_seconds: 600
+    max_retries: 3
+    trust_env: false
+    concurrency: 1

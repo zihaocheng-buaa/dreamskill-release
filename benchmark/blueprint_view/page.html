@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>工作流蓝图 · $edition</title>
+  <style>$style</style>
+</head>
+<body>
+  <main class="board">
+    <header id="top">
+      <div class="card-title-row">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"></span>$edition</div>
+        <span class="private-label">研究者视图 · 含私有评分和参考路径</span>
+      </div>
+      <div class="card-title-row">
+        <h1>工作流蓝图</h1>
+        <p id="totals"></p>
+      </div>
+      <div class="chooser">
+        <div id="levels" role="group" aria-label="按等级筛选"></div>
+        <input id="search" type="search" aria-label="搜索人物或工作流" placeholder="搜索姓名、ID、职业或工作流">
+        <select id="people" aria-label="选择人物"></select>
+        <button id="overview" aria-pressed="false">人物总览</button>
+      </div>
+      <noscript>请在启用 JavaScript 的浏览器中打开这个本地文件。</noscript>
+    </header>
+    <p id="empty" role="status" hidden>没有找到匹配的人物。<button id="reset">清除筛选</button></p>
+    <section id="directory" hidden></section>
+    <div id="case">
+      <section id="identity" aria-label="人物与工作流"></section>
+      <nav id="jump" aria-label="快速定位">
+        <button data-section="top" id="subject"></button>
+        <button data-section="sessions">场次</button>
+        <button data-section="defs">习惯</button>
+        <button data-section="timeline">矩阵</button>
+        <button data-section="session-detail" id="current-session">详情</button>
+        <button data-section="scoring">评分</button>
+      </nav>
+      <section id="sessions" class="card"></section>
+      <section id="defs"></section>
+      <section id="timeline"></section>
+      <section id="session-detail" tabindex="-1" aria-label="场次详情"></section>
+    </div>
+  </main>
+  $payload
+  <script>
+  'use strict';
+  $script
+  </script>
+</body>
+</html>

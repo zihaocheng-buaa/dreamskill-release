@@ -1,0 +1,95 @@
+dataset: DreamSkill-150-r3
+dataset_dir: ../benchmark/data/DreamSkill-150-r3
+output_dir: ../workspace/l3-r3-baselines/runs
+cases:
+  - {level: 3, user_id: ad_ari_fox}
+  - {level: 3, user_id: ad_belle_lam}
+  - {level: 3, user_id: ad_gus_crane}
+  - {level: 3, user_id: ad_hope_king}
+  - {level: 3, user_id: ad_ian_lai}
+  - {level: 3, user_id: ad_ivy_neal}
+  - {level: 3, user_id: ad_jia_ho}
+  - {level: 3, user_id: ad_joel_cruz}
+  - {level: 3, user_id: ad_jon_hart}
+  - {level: 3, user_id: ad_june_ward}
+  - {level: 3, user_id: ad_lea_grant}
+  - {level: 3, user_id: ad_leon_cao}
+  - {level: 3, user_id: ad_luis_cole}
+  - {level: 3, user_id: ad_mei_tan}
+  - {level: 3, user_id: ad_mina_york}
+  - {level: 3, user_id: ad_nina_voss}
+  - {level: 3, user_id: ad_noel_dean}
+  - {level: 3, user_id: ad_nora_moon}
+  - {level: 3, user_id: ad_pia_wells}
+  - {level: 3, user_id: ad_ray_miles}
+  - {level: 3, user_id: ad_sam_page}
+  - {level: 3, user_id: ad_tara_quinn}
+  - {level: 3, user_id: ad_uma_shah}
+  - {level: 3, user_id: ad_wes_moss}
+  - {level: 3, user_id: ad_zoe_lang}
+  - {level: 3, user_id: vb_U001040}
+  - {level: 3, user_id: vb_U010005}
+  - {level: 3, user_id: vb_U010015}
+  - {level: 3, user_id: vb_U010027}
+  - {level: 3, user_id: vb_U010028}
+  - {level: 3, user_id: vb_U010032}
+  - {level: 3, user_id: vb_U010035}
+  - {level: 3, user_id: vb_U010040}
+  - {level: 3, user_id: vb_U010047}
+  - {level: 3, user_id: vb_U010048}
+  - {level: 3, user_id: vb_U010094}
+  - {level: 3, user_id: vb_U036783}
+  - {level: 3, user_id: vb_U073411}
+  - {level: 3, user_id: vb_U084589}
+  - {level: 3, user_id: vb_U106297}
+  - {level: 3, user_id: vb_U226214}
+  - {level: 3, user_id: vb_U254331}
+  - {level: 3, user_id: vb_U337902}
+  - {level: 3, user_id: vb_U528681}
+  - {level: 3, user_id: vb_U564137}
+  - {level: 3, user_id: vb_U587595}
+  - {level: 3, user_id: vb_U788616}
+  - {level: 3, user_id: vb_U824134}
+  - {level: 3, user_id: vb_U909169}
+  - {level: 3, user_id: vb_U921751}
+repeats: 1
+max_turns: 8
+concurrency: 90
+models:
+  method:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    thinking: false
+    temperature: 1
+    max_completion_tokens: 12000
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+  simulator:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    thinking: false
+    temperature: 1
+    max_completion_tokens: 12000
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+  rubric_check:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    reasoning_effort: high
+    temperature: 1
+    max_completion_tokens: 65536
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+methods:
+  current_session: {}
+  full_history: {max_history_tokens: 32768}
+  naive_rag: {}
+  agentic_rag: {}
+  a_mem: {on_invalid_evolution: store_unevolved}
+  mem0: {}
+  autoskill: {}
+  skillopt_sleep: {max_tasks: 40}
+  skillnet_dsh: {source: trajectory, on_invalid_metadata: skip}

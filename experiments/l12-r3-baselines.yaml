@@ -1,0 +1,45 @@
+dataset: DreamSkill-100-r3
+dataset_dir: ../benchmark/data/DreamSkill-100-r3
+output_dir: ../workspace/l12-r3-baselines/runs
+cases: all
+repeats: 1
+max_turns: 8
+concurrency: 90
+models:
+  method:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    thinking: false
+    temperature: 1
+    max_completion_tokens: 12000
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+  simulator:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    thinking: false
+    temperature: 1
+    max_completion_tokens: 12000
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+  rubric_check:
+    model: deepseek-v4.1-flash-tencent
+    expected_response_model: deepseek-v4.1-flash-1017
+    reasoning_effort: high
+    temperature: 1
+    max_completion_tokens: 65536
+    timeout_seconds: 915
+    max_retries: 3
+    trust_env: false
+methods:
+  current_session: {}
+  full_history: {max_history_tokens: 32768}
+  naive_rag: {}
+  agentic_rag: {}
+  a_mem: {on_invalid_evolution: store_unevolved}
+  mem0: {}
+  autoskill: {}
+  skillopt_sleep: {max_tasks: 40}
+  skillnet_dsh: {source: trajectory, on_invalid_metadata: skip}

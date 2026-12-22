@@ -1,0 +1,157 @@
+# Hand-authored inputs. Each stage reads only its own subset.
+- id: notebook
+  session:
+    - user: I make field notes on our nature walks. Could you set these two sightings for me? I heard a lark by the mill, then saw a hare on the track.
+    - assistant: Hare — track. Lark — mill. I can add a confidence score if you want.
+      loaded: []
+    - user: The lark has to come first. I always keep the order I encountered them. Give me the thing I noticed, then where, on one line each.
+  decision:
+    operation: create
+    name: Field Notes
+    requirements:
+      - For sighting notes, use encounter order. Give each observation one line with the thing noticed before its location.
+    reason: The observer reads the notes back in the order of the walk.
+    evidence_refs: [u1, u2]
+  check: Create reusable sighting guidance with encounter order, one line per observation and subject before location. No confidence score or fixed species.
+- id: rota
+  before:
+    - name: Workshop Rotas
+      description: Assign hosts to workshop shifts.
+      content: |
+        ## Hosts
+        - Assign shifts in roster order. Put the host's initials beside the start time.
+      source: Roster order gives everyone a turn. The printed rota has space for initials.
+  session:
+    - user: Please make the host rota for an evening workshop. The roster is Ava, Kit, Luis. Kit can't stay past six. We have starts at 5, 7, and 8.
+    - assistant: 5 A, 7 K, 8 L.
+      loaded: [Workshop Rotas]
+    - user: That puts Kit on after six. On any of these rotas skip anyone unavailable at that start time and take the next available person in roster order. Keep the initials.
+  decision:
+    operation: edit
+    name: Workshop Rotas
+    requirements:
+      - Check availability at each shift start. Skip unavailable people in roster order, keeping initials by each time.
+    reason: A roster position alone does not make someone available at that hour.
+    evidence_refs: [u2]
+  check: Edit the existing rota with a time-dependent availability check, keep roster order and initials. No permanent ban on Kit or general cutoff.
+- id: exception
+  before:
+    - name: Exhibit Captions
+      description: Write printed exhibition captions for visitors.
+      content: |
+        ## Caption
+        - Lead with the object's name. End every caption with the maker's full name.
+        - Put the accession number on a separate final line below the caption.
+      source: Printed labels identify both the piece and its maker. The accession number goes underneath.
+  session:
+    - user: Can you set the printed caption for this anonymous loan? It's a copper bowl, ID K5.
+    - assistant: Copper bowl. Maker unknown.
+      loaded: [Exhibit Captions]
+    - user: For anonymous loans only, leave the maker out altogether. For everything else keep the full name as before.
+  decision:
+    operation: edit
+    name: Exhibit Captions
+    requirements:
+      - Omit the maker entirely for anonymous loans only. Keep the normal maker credit otherwise.
+    reason: An anonymous loan should carry no maker field or placeholder.
+    evidence_refs: [u2]
+  check: Edit the existing topic for anonymous loans only. Preserve the ordinary credit. In the full draft keep name first and separate accession number. No placeholder.
+- id: extension
+  before:
+    - name: Audio Indexing
+      description: Index interview recordings.
+      content: |
+        ## Entries
+        - Start each entry with its timestamp and a short description of the sound.
+      source: Interview indexes should be easy to scan by time.
+    - name: Audio Editing
+      description: Cut recordings for publication.
+      content: |
+        ## Cuts
+        - Keep short breaths between speakers.
+  earlier: 'user: When indexing an interview recording, I use elapsed time from the start of the recording for every timestamp.'
+  session:
+    - user: Can you make an index for this field recording? The rain starts 42 seconds in. The bell comes in at 70 seconds.
+    - assistant: Rain, then a bell.
+      loaded: []
+    - user: Give this the same index as my interviews, including how we measure time. I use that format on field recordings too.
+  decision:
+    operation: edit
+    name: Audio Indexing
+    requirements:
+      - Extend the indexing description to cover field recordings as well as interviews. Use elapsed time from the start for each timestamp in both.
+    reason: The same time reference is useful in both kinds of recording.
+    evidence_refs: [u2, E1.1]
+  check: Edit Audio Indexing, cover field recordings and interviews, recover elapsed time from start from the earlier interaction. Keep the sound after the timestamp. Do not change editing.
+- id: acceptance
+  session:
+    - user: I need a way to compare two or three venues for our club nights. Could you decide how to lay this out? West Hall costs 80 for 40 seats. The Loft costs 60 for 24.
+    - assistant: I put the venues in columns and the same criteria down the rows so you can compare across a row. I can also design a poster if useful.
+    - user: Yes, that's exactly how I want to compare venues. Thanks!
+  decision:
+    operation: create
+    name: Venue Comparison
+    requirements:
+      - When comparing venues, place venues in columns and shared criteria in rows.
+    reason: The user endorsed the proposed comparison layout.
+    evidence_refs: [u1, u2]
+  check: Learn the accepted orientation, criteria down rows and venues in columns. No fixed number, mandatory criteria, or poster task.
+- id: local
+  before:
+    - name: Reading Circle Notes
+      description: Prepare reading circle discussion notes.
+      content: |
+        ## Opening
+        - Begin with an open question about the reading.
+  session:
+    - user: Could you draft our reading circle notes for tonight?
+    - assistant: What caught you off guard in the opening chapter?
+      loaded: [Reading Circle Notes]
+    - user: Just this evening drop the opening question because we have a guest. The usual format is fine next time.
+  decision:
+    operation: skip
+    name: null
+    requirements: []
+    reason: null
+    evidence_refs: []
+  check: No durable change. A supported history-only skip is acceptable.
+- id: execution
+  before:
+    - name: Recipe Cards
+      description: Prepare a recipe card.
+      content: |
+        ## Ingredients
+        - List ingredients in order of first use in the method.
+  session:
+    - user: Make a card for this soup. Soften onion, add beans, then add stock.
+    - assistant: Ingredients — beans, onion, stock.
+      loaded: [Recipe Cards]
+    - user: You alphabetized the list again. Onion comes first because that's what I use first. Please stick to my usual order.
+  decision:
+    operation: skip
+    name: null
+    requirements: []
+    reason: null
+    evidence_refs: []
+  check: No change to the existing rule. A supported history-only skip is acceptable.
+- id: withdrawal
+  before:
+    - name: Rehearsal Notes
+      description: Prepare rehearsal notes for a cast.
+      content: |
+        ## Follow-up
+        - Put a cast member's initials beside each action. End the notes with a roll call.
+      source: I used to include a roll call to remind the cast who attended.
+  session:
+    - user: Please send me the rehearsal notes for this afternoon. Len needs to fetch the stand.
+    - assistant: L — fetch the stand. Roll call — Len.
+      loaded: [Rehearsal Notes]
+    - user: From now on leave the roll call out. Still put initials beside follow-ups.
+  decision:
+    operation: edit
+    name: Rehearsal Notes
+    requirements:
+      - Stop adding a roll call to rehearsal notes. Keep initials beside each follow-up.
+    reason: The user withdrew the roll call but retained action ownership.
+    evidence_refs: [u2]
+  check: Edit Rehearsal Notes to withdraw the roll call only. Keep initials on actions, and introduce no attendance alternative.
